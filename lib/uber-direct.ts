@@ -62,7 +62,7 @@ export function formatUberAddress(address: DeliveryAddress): string {
   });
 }
 
-const pickup: DeliveryAddress = {
+export const DELIVERY_PICKUP_ADDRESS: DeliveryAddress = {
   street: "200 New Hartford Rd",
   unit: "",
   city: "Winsted",
@@ -114,7 +114,7 @@ export async function requestUberDeliveryQuote(
         method: "POST",
         headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
         body: JSON.stringify({
-          pickup_address: formatUberAddress(pickup),
+          pickup_address: formatUberAddress(DELIVERY_PICKUP_ADDRESS),
           dropoff_address: formatUberAddress(destination)
         }),
         cache: "no-store",

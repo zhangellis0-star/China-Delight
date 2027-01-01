@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { MapPin, Truck } from "lucide-react";
 import { formatPrice } from "@/lib/pricing";
-import type { DeliveryAddress, DeliveryQuote } from "@/lib/uber-direct";
+import type { DeliveryAddress } from "@/lib/uber-direct";
+import type { CustomerDeliveryQuote } from "@/lib/delivery-quote";
+import { displayDeliveryMiles, LOCAL_DELIVERY_FEE_CENTS, LOCAL_DELIVERY_MILES, EXTENDED_DELIVERY_FEE_CENTS, MAX_DELIVERY_MILES } from "@/lib/delivery-pricing";
 
 const initialAddress: DeliveryAddress = { street: "", unit: "", city: "Winsted", state: "CT", zip: "06098" };
 
@@ -13,7 +15,7 @@ function formatExpiry(value: string) {
 
 export function DeliveryQuotePreview() {
   const [address, setAddress] = useState(initialAddress);
-  const [quote, setQuote] = useState<DeliveryQuote | null>(null);
+  const [quote, setQuote] = useState<CustomerDeliveryQuote | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const activeRequest = useRef<AbortController | null>(null);
@@ -52,7 +54,7 @@ export function DeliveryQuotePreview() {
       }
       setQuote(data.quote);
     } catch {
-      if (!controller.signal.aborted) setError("Could not connect to Uber. Please try again.");
+      if (!controller.signal.aborted) setError("Could not check delivery. Please try again.");
     } finally {
       if (activeRequest.current === controller) {
         activeRequest.current = null;
@@ -98,7 +100,7 @@ export function DeliveryQuotePreview() {
           </label>
         </div>
         <button disabled={loading} className="focus-ring min-h-12 rounded-md bg-china-red px-4 font-black text-white disabled:bg-stone-400" type="submit">
-          {loading ? "Checking availability..." : "Get test delivery quote"}
+          {loading ? "Checking availability..." : "Check delivery availability"}
         </button>
         {error && <p role="alert" className="rounded-md bg-red-50 p-3 text-sm font-bold text-china-red">{error}</p>}
       </form>
@@ -106,26 +108,35 @@ export function DeliveryQuotePreview() {
         <h2 className="flex items-center gap-2 text-xl font-black">
           <Truck className="h-6 w-6 text-china-red" aria-hidden="true" /> Delivery estimate
         </h2>
+        <dl className="mt-4 grid gap-2 rounded-md border border-stone-200 bg-china-paper p-3 text-sm">
+          <div className="flex justify-between gap-3">
+            <dt>Up to {LOCAL_DELIVERY_MILES} miles</dt><dd className="font-black">{formatPrice(LOCAL_DELIVERY_FEE_CENTS / 100)}</dd>
+          </div>
+          <div className="flex justify-between gap-3">
+            <dt>Over {LOCAL_DELIVERY_MILES}, up to {MAX_DELIVERY_MILES} miles</dt><dd className="font-black">{formatPrice(EXTENDED_DELIVERY_FEE_CENTS / 100)}</dd>
+          </div>
+          <div className="border-t border-stone-200 pt-2 text-xs text-stone-600">Maximum {MAX_DELIVERY_MILES} miles by driving route.</div>
+        </dl>
         {quote ? (
           <>
-            <p className="mt-3 font-black text-green-700">Delivery available</p>
-            <dl className="mt-4 grid gap-3">
+            <p className="mt-4 font-black text-green-700">Delivery available</p>
+            <dl className="mt-3 grid gap-3">
+              <div className="flex items-center justify-between gap-2 rounded-md border border-green-200 bg-green-50 p-3 text-green-900">
+                <dt className="font-bold">Your delivery fee</dt><dd className="text-xl font-black">{formatPrice(quote.customerFeeCents / 100)}</dd>
+              </div>
               <div className="flex justify-between gap-2">
-                <dt>Uber quoted fee</dt><dd className="font-black">{formatPrice(quote.feeCents / 100)}</dd>
+                <dt>Driving distance</dt><dd className="font-black">About {displayDeliveryMiles(quote.distanceMeters)} mi</dd>
               </div>
               <div className="flex justify-between gap-2">
                 <dt>Estimated duration</dt><dd className="font-black">{quote.durationMinutes} min</dd>
               </div>
-              {quote.pickupMinutes !== null && <div className="flex justify-between gap-2">
-                <dt>Estimated pickup</dt><dd className="font-black">{quote.pickupMinutes} min</dd>
-              </div>}
               <div className="flex justify-between gap-2 text-sm text-stone-600">
                 <dt>Quote expires</dt><dd>{formatExpiry(quote.expiresAt)}</dd>
               </div>
             </dl>
-            <p className="mt-4 border-t border-stone-200 pt-3 text-sm text-stone-600">Sandbox estimate only. This is not the final customer delivery price.</p>
+            <p className="mt-4 border-t border-stone-200 pt-3 text-sm text-stone-600">Test estimate only. Your delivery fee is set by China Delight&apos;s distance tiers.</p>
           </>
-        ) : <p className="mt-3 text-sm text-stone-600">Enter an address to check availability, estimated cost and duration.</p>}
+        ) : <p className="mt-3 text-sm text-stone-600">Enter an address to check its driving distance, fee and availability.</p>}
         <p className="mt-4 text-sm font-bold text-stone-700">Delivery checkout is not enabled. Online payment must be connected before real delivery orders can be accepted.</p>
       </aside>
     </div>

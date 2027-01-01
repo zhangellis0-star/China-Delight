@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
-import { getUberDirectTestConfig, parseDeliveryAddress, requestUberDeliveryQuote, UberQuoteError } from "@/lib/uber-direct";
+import { getUberDirectTestConfig, parseDeliveryAddress, UberQuoteError } from "@/lib/uber-direct";
+
+import { DeliveryMileageError, getCustomerDeliveryQuote } from "@/lib/delivery-quote";
+import { MAX_DELIVERY_MILES } from "@/lib/delivery-pricing";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -34,9 +37,16 @@ export async function POST(request: Request) {
   if (!address) return json({ error: "Enter a street, city, and valid Connecticut ZIP code." }, 400);
 
   try {
-    const quote = await requestUberDeliveryQuote(config, address);
+    const quote = await getCustomerDeliveryQuote(config, address, process.env.GOOGLE_MAPS_API_KEY);
     return json({ quote });
   } catch (error) {
+    if (error instanceof DeliveryMileageError) {
+      if (error.kind === "outside_area") return json({ error: `This address is outside our ${MAX_DELIVERY_MILES}-mile driving-distance delivery area. Pickup is available.` }, 422);
+      if (error.kind === "address") return json({ error: "We could not find a driving route to this address. Check the address and try again." }, 422);
+      if (error.kind === "config") return json({ error: "Local setup: add a valid GOOGLE_MAPS_API_KEY with the Routes API enabled, then restart the server." }, 503);
+      if (error.kind === "rate_limit") return json({ error: "Mileage check limit reached. Please try again later." }, 429);
+      return json({ error: "We could not verify driving distance. Please try again." }, 502);
+    }
     if (error instanceof UberQuoteError) {
       if (error.kind === "unavailable") return json({ error: "Uber could not quote this address. Check the address and try again." }, 422);
       if (error.kind === "rate_limit") return json({ error: "Too many requests. Wait a moment and try again." }, 429);
