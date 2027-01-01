@@ -87,10 +87,10 @@ test("eligible addresses return only the customer price and estimated delivery t
       Response.json({ access_token: "mock-token" }),
       Response.json({
         kind: "delivery_quote", id: "dqt_test", fee: 799, currency: "usd",
-        duration: 49, pickup_duration: 18, expires: "2030-01-01T00:00:00Z"
+        duration: 49, pickup_duration: 18, dropoff_eta: "2030-01-01T00:30:00Z", expires: "2030-01-01T00:00:00Z"
       })
     ], calls));
-    assert.deepEqual(quote, { distanceMeters, customerFeeCents, durationMinutes: 49, expiresAt: "2030-01-01T00:00:00Z" });
+    assert.deepEqual(quote, { distanceMeters, customerFeeCents, durationMinutes: 49, estimatedArrivalAt: "2030-01-01T00:30:00Z", expiresAt: "2030-01-01T00:00:00Z" });
     assert.equal(calls.length, 3);
     assert.ok(calls[2][0].endsWith("/delivery_quotes"));
     assert.equal("feeCents" in quote, false);

@@ -17,3 +17,11 @@ export function customerDeliveryFeeCents(distanceMeters: number): number | null 
 export function displayDeliveryMiles(distanceMeters: number): string {
   return (distanceMeters / METERS_PER_MILE).toFixed(2);
 }
+
+// Merchandise subtotal only (before tax, processing, delivery fees and tips).
+export const MIN_DELIVERY_SUBTOTAL_CENTS = 2500;
+
+export function deliveryMinimumRemainingCents(subtotal: number): number {
+  const cents = Number.isFinite(subtotal) && subtotal >= 0 ? Math.round(subtotal * 100) : 0;
+  return Math.max(0, MIN_DELIVERY_SUBTOTAL_CENTS - cents);
+}

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, MapPin, Truck, UserRound, WalletCards } from "lucide-react";
+import { AddressAutocomplete } from "@/components/delivery/address-autocomplete";
 import { useCart } from "@/components/cart/cart-provider";
 import { customerFieldLimits } from "@/lib/checkout-limits";
 import { deliveryContactError, deliveryPreviewTotals, deliveryTipCents, isCurrentDeliveryQuote } from "@/lib/delivery-checkout-preview";
@@ -11,7 +12,7 @@ import { customizationText } from "@/lib/order-display";
 import { calculateCart, formatPrice } from "@/lib/pricing";
 import type { DeliveryAddress } from "@/lib/uber-direct";
 import type { CustomerDeliveryQuote } from "@/lib/delivery-quote";
-import { displayDeliveryMiles, LOCAL_DELIVERY_FEE_CENTS, LOCAL_DELIVERY_MILES, EXTENDED_DELIVERY_FEE_CENTS, MAX_DELIVERY_MILES } from "@/lib/delivery-pricing";
+import { displayDeliveryMiles, LOCAL_DELIVERY_FEE_CENTS, LOCAL_DELIVERY_MILES, EXTENDED_DELIVERY_FEE_CENTS, MAX_DELIVERY_MILES, MIN_DELIVERY_SUBTOTAL_CENTS, deliveryMinimumRemainingCents } from "@/lib/delivery-pricing";
 
 const initialAddress: DeliveryAddress = { street: "", unit: "", city: "Winsted", state: "CT", zip: "06098" };
 const inputClass = "focus-ring h-12 w-full min-w-0 rounded-md border border-stone-300 bg-white px-3 font-normal";
@@ -39,8 +40,10 @@ export function DeliveryQuotePreview() {
   const activeRequest = useRef<AbortController | null>(null);
   const reviewRef = useRef<HTMLDivElement>(null);
   const addressRef = useRef<HTMLInputElement>(null);
-  const tipCents = deliveryTipCents(tipChoice, customTip, calculateCart(items).subtotal);
-  const validQuote = isCurrentDeliveryQuote(quote) ? quote : null;
+  const subtotal = calculateCart(items).subtotal;
+  const remaining = deliveryMinimumRemainingCents(subtotal);
+  const tipCents = deliveryTipCents(tipChoice, customTip, subtotal);
+  const validQuote = remaining === 0 && isCurrentDeliveryQuote(quote) ? quote : null;
   const totals = deliveryPreviewTotals(items, tipCents ?? 0, validQuote?.customerFeeCents ?? null);
 
   useEffect(() => () => activeRequest.current?.abort(), []);
@@ -57,7 +60,13 @@ export function DeliveryQuotePreview() {
   }, [quote]);
 
   // Returning to the page/cart or editing details never submits or saves a test order.
-  useEffect(() => { setReviewed(false); }, [items]);
+  useEffect(() => {
+    activeRequest.current?.abort();
+    activeRequest.current = null;
+    setLoading(false);
+    setQuote(null);
+    setReviewed(false);
+  }, [items]);
 
   function clearReview() {
     setReviewed(false);
@@ -74,12 +83,26 @@ export function DeliveryQuotePreview() {
     clearReview();
   }
 
+  function chooseAddress(next: DeliveryAddress) {
+    activeRequest.current?.abort();
+    activeRequest.current = null;
+    setAddress(next);
+    setQuote(null);
+    setError("");
+    setLoading(false);
+    clearReview();
+  }
+
   function changeContact(field: keyof DeliveryContact, value: string) {
     setContact((previous) => ({ ...previous, [field]: value }));
     clearReview();
   }
 
   async function getQuote() {
+    if (remaining > 0) {
+      setError(`Add ${dollars(remaining)} more in food to qualify for delivery.`);
+      return;
+    }
     if (!address.street.trim() || !address.city.trim() || !/^\d{5}(?:-\d{4})?$/.test(address.zip.trim())) {
       setError("Enter a street, city and valid ZIP code.");
       addressRef.current?.focus();
@@ -93,12 +116,18 @@ export function DeliveryQuotePreview() {
     setError("");
     setLoading(true);
     try {
-      // Contact information, notes and tips remain in this page. Only the
-      // test destination is sent to the existing server-side quote API.
+      // Contact information, notes and tips remain in this page. Send only
+      // destination and menu choices needed for server-side minimum validation.
       const response = await fetch("/api/delivery/quote", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(address),
+        body: JSON.stringify({
+          address,
+          items: items.map((item) => ({
+            menuItemId: item.menuItemId, quantity: item.quantity,
+            customization: { size: item.customization.size, addOns: item.customization.addOns }
+          }))
+        }),
         signal: controller.signal
       });
       const data = await response.json();
@@ -121,6 +150,7 @@ export function DeliveryQuotePreview() {
   function reviewOrder(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!items.length) return;
+    if (remaining > 0) { setReviewError(`Add ${dollars(remaining)} more in food to qualify for delivery.`); return; }
     const contactError = deliveryContactError(contact);
     if (contactError) { setReviewError(contactError); return; }
     if (!isCurrentDeliveryQuote(quote)) { setReviewError("Check delivery availability for your address first."); return; }
@@ -139,6 +169,18 @@ export function DeliveryQuotePreview() {
         <p className="text-lg font-bold">Your cart is empty.</p>
         <Link href="/order" className="focus-ring mt-5 inline-flex rounded-md bg-china-red px-5 py-3 font-black text-white">Start an order</Link>
       </div>
+    );
+  }
+
+  // A direct URL cannot bypass the minimum or incur Places/quote requests.
+  if (remaining > 0) {
+    return (
+        <div role="status" className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-amber-900">
+          <p className="font-black">Delivery minimum: {dollars(MIN_DELIVERY_SUBTOTAL_CENTS)} in food</p>
+          <p className="mt-1 text-sm">Add {dollars(remaining)} more to qualify, before taxes, fees and tips.</p>
+          <Link href="/order" className="mt-3 inline-flex rounded-md bg-china-red px-4 py-2 font-bold text-white">Add more food</Link>
+          <Link href="/cart" className="ml-3 text-sm font-bold underline">Choose pickup</Link>
+        </div>
     );
   }
 
@@ -170,10 +212,7 @@ export function DeliveryQuotePreview() {
 
           <section className={sectionClass}>
             <h2 className="flex items-center gap-2 text-xl font-black"><MapPin className="h-6 w-6 text-china-red" aria-hidden="true" /> Delivery address</h2>
-            <label className="grid gap-1 font-bold">
-              Street address
-              <input ref={addressRef} required autoComplete="address-line1" maxLength={150} value={address.street} onChange={(e) => changeAddress("street", e.target.value)} className={inputClass} placeholder="Street number and name" />
-            </label>
+            <AddressAutocomplete value={address.street} inputRef={addressRef} onChange={(value) => changeAddress("street", value)} onSelect={chooseAddress} />
             <label className="grid gap-1 font-bold">
               Apartment / unit (optional)
               <input autoComplete="address-line2" maxLength={50} value={address.unit} onChange={(e) => changeAddress("unit", e.target.value)} className={inputClass} />
@@ -192,14 +231,16 @@ export function DeliveryQuotePreview() {
                 <input required autoComplete="postal-code" inputMode="numeric" maxLength={10} pattern="[0-9]{5}(-[0-9]{4})?" value={address.zip} onChange={(e) => changeAddress("zip", e.target.value)} className={inputClass} />
               </label>
             </div>
-            <button disabled={loading} className="focus-ring min-h-12 rounded-md bg-china-red px-4 font-black text-white disabled:bg-stone-400" type="button" onClick={getQuote}>
+            <button disabled={loading || remaining > 0} className="focus-ring min-h-12 rounded-md bg-china-red px-4 font-black text-white disabled:bg-stone-400" type="button" onClick={getQuote}>
               {loading ? "Checking availability..." : validQuote ? "Refresh delivery estimate" : "Check delivery availability"}
             </button>
             {error && <p role="alert" className="rounded-md bg-red-50 p-3 text-sm font-bold text-china-red">{error}</p>}
             {validQuote && (
               <div role="status" className="grid gap-2 rounded-md border border-green-200 bg-green-50 p-3 text-green-900">
                 <p className="flex items-center gap-2 font-black"><CheckCircle2 className="h-5 w-5" aria-hidden="true" /> Delivery available</p>
-                <p className="text-sm">{displayDeliveryMiles(validQuote.distanceMeters)} driving miles · Estimated {validQuote.durationMinutes} min · {dollars(validQuote.customerFeeCents)} fee</p>
+                <p className="text-lg font-black">{validQuote.estimatedArrivalAt && Number.isFinite(Date.parse(validQuote.estimatedArrivalAt)) ? `Estimated arrival: ${formatExpiry(validQuote.estimatedArrivalAt)}` : `Estimated arrival in ${validQuote.durationMinutes} min`}</p>
+                <p className="text-sm">{displayDeliveryMiles(validQuote.distanceMeters)} driving miles · About {validQuote.durationMinutes} min · {dollars(validQuote.customerFeeCents)} fee</p>
+                <p className="text-xs">Uber&apos;s current estimate; actual arrival depends on food preparation and driver availability.</p>
                 <p className="text-xs">Estimate expires at {formatExpiry(validQuote.expiresAt)}.</p>
               </div>
             )}
@@ -227,14 +268,14 @@ export function DeliveryQuotePreview() {
           </section>
 
           <section className={sectionClass}>
-            <h2 className="text-xl font-black">Optional tip</h2>
-            <p className="text-sm text-stone-600">No tip is selected by default.</p>
+            <h2 className="text-xl font-black">Optional delivery driver tip</h2>
+            <p className="text-sm text-stone-600">No tip is selected by default. The tip is separate from the delivery fee; percentage tips use your food subtotal.</p>
             <fieldset className="grid grid-cols-2 gap-2 sm:grid-cols-5">
               <legend className="sr-only">Tip amount</legend>
               {([["none", "No tip"], ["18", "18%"], ["20", "20%"], ["22", "22%"], ["custom", "Custom"]] as const).map(([value, label]) => (
                 <label key={value} className={`flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-md border p-2 text-sm font-black ${tipChoice === value ? "border-china-red bg-red-50 text-china-red" : "border-stone-300"}`}>
                   <input type="radio" name="tip" checked={tipChoice === value} onChange={() => { setTipChoice(value); clearReview(); }} className="focus-ring h-4 w-4 shrink-0 accent-china-red" />
-                  {label}
+                  <span>{label}{value !== "none" && value !== "custom" && <span className="block text-xs font-normal">{dollars(deliveryTipCents(value, "", subtotal) ?? 0)}</span>}</span>
                 </label>
               ))}
             </fieldset>
@@ -275,7 +316,8 @@ export function DeliveryQuotePreview() {
               <div className="flex justify-between gap-3"><dt>Estimated tax</dt><dd>{dollars(totals.tax)}</dd></div>
               <div className="flex justify-between gap-3"><dt>Estimated processing fee</dt><dd>{dollars(totals.processingFee)}</dd></div>
               <div className="flex justify-between gap-3"><dt>Delivery fee</dt><dd className="font-bold">{totals.deliveryFee === null ? "Check address" : dollars(totals.deliveryFee)}</dd></div>
-              <div className="flex justify-between gap-3"><dt>Tip</dt><dd>{tipCents === null ? "Enter amount" : dollars(totals.tip)}</dd></div>
+              {validQuote && <div className="flex justify-between gap-3"><dt>Estimated arrival</dt><dd className="font-bold">{validQuote.estimatedArrivalAt && Number.isFinite(Date.parse(validQuote.estimatedArrivalAt)) ? formatExpiry(validQuote.estimatedArrivalAt) : `${validQuote.durationMinutes} min`}</dd></div>}
+              <div className="flex justify-between gap-3"><dt>Driver tip</dt><dd>{tipCents === null ? "Enter amount" : dollars(totals.tip)}</dd></div>
               <div className="flex justify-between gap-3 border-t border-stone-200 pt-3 text-xl font-black"><dt>Estimated total</dt><dd>{totals.total === null || tipCents === null ? "—" : dollars(totals.total)}</dd></div>
             </dl>
             <p className="mt-3 text-xs text-stone-600">Preview uses existing merchandise tax and processing rates. Discounts and promotions are not included; final delivery taxes and charges require payment setup.</p>
@@ -289,7 +331,12 @@ export function DeliveryQuotePreview() {
               <div className="flex justify-between gap-2"><dt>Up to {LOCAL_DELIVERY_MILES} miles</dt><dd className="font-bold">{dollars(LOCAL_DELIVERY_FEE_CENTS)}</dd></div>
               <div className="flex justify-between gap-2"><dt>Over {LOCAL_DELIVERY_MILES}–{MAX_DELIVERY_MILES} miles</dt><dd className="font-bold">{dollars(EXTENDED_DELIVERY_FEE_CENTS)}</dd></div>
             </dl>
-            <p className="mt-3 text-xs text-stone-600">Maximum {MAX_DELIVERY_MILES} driving miles from the restaurant.</p>
+            <p className="mt-3 text-xs text-stone-600">Minimum {dollars(MIN_DELIVERY_SUBTOTAL_CENTS)} in food. Maximum {MAX_DELIVERY_MILES} driving miles from the restaurant.</p>
+          </div>
+          <div className="rounded-lg border border-stone-200 bg-white p-4 sm:p-5">
+            <h2 className="font-black">Delivery tracking</h2>
+            <p className="mt-2 text-sm text-stone-600">An Uber tracking link becomes available when a delivery is booked. No driver has been requested for this cart.</p>
+            <Link href="/delivery/tracking" className="mt-3 inline-flex text-sm font-bold text-china-red underline">Test Uber tracking</Link>
           </div>
           {reviewed && validQuote && tipCents !== null && (
             <div ref={reviewRef} tabIndex={-1} role="status" className="focus-ring rounded-lg border border-green-200 bg-green-50 p-4 text-green-950 sm:p-5">

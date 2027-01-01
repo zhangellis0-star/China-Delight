@@ -11,7 +11,7 @@ const config: UberDirectTestConfig = { clientId: "test-id", clientSecret: "test-
 const address = parseDeliveryAddress({ street: "338 Main St", unit: "Suite 1", city: "Winsted", state: "CT", zip: "06098" })!;
 const sampleQuote = {
   kind: "delivery_quote", id: "dqt_test", fee: 799, currency: "usd",
-  duration: 49, pickup_duration: 18, expires: "2030-01-01T00:00:00Z"
+  duration: 49, pickup_duration: 18, dropoff_eta: "2030-01-01T00:30:00Z", expires: "2030-01-01T00:00:00Z"
 };
 const mockFetch = (responses: Response[], calls: Array<[string, RequestInit | undefined]> = []) =>
   (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -48,7 +48,7 @@ test("quote requests authenticate server-side and only request a quote, exposing
   const result = await requestUberDeliveryQuote(config, address, mockFetch([
     Response.json({ access_token: "mock-token" }), Response.json(sampleQuote)
   ], calls));
-  assert.deepEqual(result, { feeCents: 799, durationMinutes: 49, pickupMinutes: 18, expiresAt: sampleQuote.expires });
+  assert.deepEqual(result, { feeCents: 799, durationMinutes: 49, pickupMinutes: 18, estimatedArrivalAt: sampleQuote.dropoff_eta, expiresAt: sampleQuote.expires });
   assert.equal(calls.length, 2);
   assert.equal(calls[0][0], "https://auth.uber.com/oauth/v2/token");
   assert.equal((calls[0][1]?.body as URLSearchParams).get("scope"), "eats.deliveries");

@@ -2,7 +2,10 @@ import { NextResponse } from "next/server";
 import { getUberDirectTestConfig, parseDeliveryAddress, UberQuoteError } from "@/lib/uber-direct";
 
 import { DeliveryMileageError, getCustomerDeliveryQuote } from "@/lib/delivery-quote";
-import { MAX_DELIVERY_MILES } from "@/lib/delivery-pricing";
+import { MAX_DELIVERY_MILES, deliveryMinimumRemainingCents } from "@/lib/delivery-pricing";
+import { priceCheckoutItems } from "@/lib/checkout-items";
+import { calculateCart, formatPrice } from "@/lib/pricing";
+import type { CartItem } from "@/types";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -27,14 +30,23 @@ export async function POST(request: Request) {
   let body: unknown;
   try {
     const text = await request.text();
-    if (text.length > 8192) return json({ error: "Address is too long." }, 413);
+    if (text.length > 65536) return json({ error: "Quote request is too large." }, 413);
     body = JSON.parse(text);
   } catch {
     return json({ error: "Enter a valid delivery address." }, 400);
   }
 
-  const address = parseDeliveryAddress(body);
+  const input = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
+  const address = parseDeliveryAddress(input.address);
   if (!address) return json({ error: "Enter a street, city, and valid Connecticut ZIP code." }, 400);
+
+  // Validate the food minimum using the restaurant's menu prices, not a
+  // subtotal, unit price, tip or delivery fee supplied by the customer.
+  if (!Array.isArray(input.items) || input.items.length === 0) return json({ error: "Add food to your cart before checking delivery." }, 400);
+  const priced = priceCheckoutItems(input.items as CartItem[]);
+  if (!priced.ok) return json({ error: priced.error }, 400);
+  const remaining = deliveryMinimumRemainingCents(calculateCart(priced.items).subtotal);
+  if (remaining > 0) return json({ error: `Add ${formatPrice(remaining / 100)} more in food to qualify for delivery.` }, 422);
 
   try {
     const quote = await getCustomerDeliveryQuote(config, address, process.env.GOOGLE_MAPS_API_KEY);

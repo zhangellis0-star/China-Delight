@@ -6,6 +6,7 @@ export type CustomerDeliveryQuote = {
   customerFeeCents: number;
   distanceMeters: number;
   durationMinutes: number;
+  estimatedArrivalAt: string | null;
   expiresAt: string;
 };
 
@@ -93,6 +94,7 @@ export async function getCustomerDeliveryQuote(
     customerFeeCents,
     distanceMeters,
     durationMinutes: uberQuote.durationMinutes,
+    estimatedArrivalAt: uberQuote.estimatedArrivalAt,
     expiresAt: uberQuote.expiresAt
   };
 }

@@ -18,6 +18,7 @@ export type DeliveryQuote = {
   feeCents: number;
   durationMinutes: number;
   pickupMinutes: number | null;
+  estimatedArrivalAt: string | null;
   expiresAt: string;
 };
 
@@ -79,11 +80,7 @@ export class UberQuoteError extends Error {
 
 // Each request is bounded; error messages never include Uber's raw response,
 // which can contain addresses or other details inappropriate for client logs.
-export async function requestUberDeliveryQuote(
-  config: UberDirectTestConfig,
-  destination: DeliveryAddress,
-  fetcher: Fetcher = fetch
-): Promise<DeliveryQuote> {
+export async function getUberAccessToken(config: UberDirectTestConfig, fetcher: Fetcher = fetch): Promise<string> {
   let authResponse: Response;
   try {
     authResponse = await fetcher("https://auth.uber.com/oauth/v2/token", {
@@ -105,7 +102,15 @@ export async function requestUberDeliveryQuote(
   const auth: unknown = await authResponse.json().catch(() => null);
   const accessToken = auth && typeof auth === "object" && "access_token" in auth ? auth.access_token : null;
   if (typeof accessToken !== "string" || !accessToken) throw new UberQuoteError("auth");
+  return accessToken;
+}
 
+export async function requestUberDeliveryQuote(
+  config: UberDirectTestConfig,
+  destination: DeliveryAddress,
+  fetcher: Fetcher = fetch
+): Promise<DeliveryQuote> {
+  const accessToken = await getUberAccessToken(config, fetcher);
   let quoteResponse: Response;
   try {
     quoteResponse = await fetcher(
@@ -145,6 +150,9 @@ export async function requestUberDeliveryQuote(
     durationMinutes: data.duration,
     pickupMinutes: typeof data.pickup_duration === "number" && Number.isFinite(data.pickup_duration) && data.pickup_duration >= 0
       ? data.pickup_duration : null,
+    // Prefer the provider's end-to-end dropoff ETA. Older/missing data
+    // still permits a duration estimate, but no invented timestamp.
+    estimatedArrivalAt: typeof data.dropoff_eta === "string" && Number.isFinite(Date.parse(data.dropoff_eta)) ? data.dropoff_eta : null,
     expiresAt: data.expires
   };
 }

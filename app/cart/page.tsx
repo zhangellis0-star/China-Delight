@@ -8,7 +8,7 @@ import { SpecialOffersShowcase } from "@/components/orders/special-offers-showca
 import { customizationText } from "@/lib/order-display";
 import { closedOrderingMessage, isRestaurantOpen, nextOpeningLabel } from "@/lib/order-rules";
 import { calculateCart, formatPrice } from "@/lib/pricing";
-import { LOCAL_DELIVERY_FEE_CENTS, EXTENDED_DELIVERY_FEE_CENTS, MAX_DELIVERY_MILES } from "@/lib/delivery-pricing";
+import { LOCAL_DELIVERY_FEE_CENTS, EXTENDED_DELIVERY_FEE_CENTS, MAX_DELIVERY_MILES, MIN_DELIVERY_SUBTOTAL_CENTS, deliveryMinimumRemainingCents } from "@/lib/delivery-pricing";
 
 type PublicSettings = {
   orderingAllowed: boolean;
@@ -25,6 +25,9 @@ export default function CartPage() {
   const [fulfillment, setFulfillment] = useState<"pickup" | "delivery">("pickup");
   const isDelivery = deliveryEnabled && fulfillment === "delivery";
   const checkoutHref = isDelivery ? "/delivery" : "/checkout";
+  const remainingDeliveryCents = deliveryMinimumRemainingCents(totals.subtotal);
+  const deliveryMinimumBlocked = isDelivery && remainingDeliveryCents > 0;
+  const canCheckout = isDelivery ? !deliveryMinimumBlocked : orderingOpen;
 
   useEffect(() => {
     if (process.env.NODE_ENV !== "development") return;
@@ -83,6 +86,7 @@ export default function CartPage() {
                 <span className="min-w-0">
                   <span className="block font-black">Delivery <span className="text-xs text-stone-600">(test)</span></span>
                   <span className="block text-sm text-stone-600">{formatPrice(LOCAL_DELIVERY_FEE_CENTS / 100)}–{formatPrice(EXTENDED_DELIVERY_FEE_CENTS / 100)} within {MAX_DELIVERY_MILES} driving miles</span>
+                    <span className="block text-xs text-stone-600">{formatPrice(MIN_DELIVERY_SUBTOTAL_CENTS / 100)} food minimum</span>
                 </span>
               </label>
             </fieldset>
@@ -146,30 +150,36 @@ export default function CartPage() {
               </div>
             </div>
             {isDelivery && <p className="mt-3 text-sm text-stone-600">Delivery fee and optional tip are calculated on the next page.</p>}
+            {deliveryMinimumBlocked && (
+              <div role="status" className="mt-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm font-bold text-amber-900">
+                Add {formatPrice(remainingDeliveryCents / 100)} more in food to qualify for delivery.
+                <Link href="/order" className="mt-2 block text-china-red underline">Add more items</Link>
+              </div>
+            )}
             {!orderingOpen && !isDelivery && (
               <p className="mt-5 rounded-md bg-amber-50 px-3 py-2 text-sm font-bold text-amber-900">
                 {settings?.orderingOverride?.mode === "paused" ? `Online ordering is paused until ${settings.nextBoundary?.label ?? "the next store-hours boundary"}.` : `${closedOrderingMessage} ${nextOpeningLabel()}`}
               </p>
             )}
-            {(orderingOpen || isDelivery) ? (
+            {canCheckout ? (
               <Link href={checkoutHref} className="focus-ring mt-6 inline-flex min-h-12 w-full items-center justify-center rounded-md bg-china-red px-5 py-3 font-black text-white">
                 {isDelivery ? "Continue to delivery" : "Checkout"}
               </Link>
             ) : (
               <span className="mt-6 inline-flex min-h-12 w-full cursor-not-allowed items-center justify-center rounded-md bg-stone-400 px-5 py-3 font-black text-white">
-                Checkout unavailable
+                {deliveryMinimumBlocked ? "Delivery minimum not met" : "Checkout unavailable"}
               </span>
             )}
             </div>
           </aside>
           <div className="fixed inset-x-0 bottom-0 z-40 border-t border-china-gold/50 bg-[#fff7e8]/95 px-3 pb-[calc(env(safe-area-inset-bottom)+0.6rem)] pt-2.5 shadow-[0_-12px_34px_rgba(44,24,16,0.24)] backdrop-blur lg:hidden">
-            {(orderingOpen || isDelivery) ? (
+            {canCheckout ? (
               <Link href={checkoutHref} className="focus-ring mx-auto flex min-h-14 max-w-lg items-center justify-center rounded-lg bg-china-red px-4 py-2.5 text-center text-base font-black text-white shadow-warm">
                 {isDelivery ? "Continue to delivery" : `Checkout - ${formatPrice(totals.total)}`}
               </Link>
             ) : (
               <div className="mx-auto flex min-h-14 max-w-lg items-center justify-center rounded-lg bg-stone-400 px-4 py-2.5 text-center text-sm font-black text-white">
-                Checkout unavailable
+                {deliveryMinimumBlocked ? "Delivery minimum not met" : "Checkout unavailable"}
               </div>
             )}
           </div>
