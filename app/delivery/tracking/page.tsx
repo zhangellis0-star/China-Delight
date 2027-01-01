@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { DeliveryTrackingPreview } from "@/components/delivery/delivery-tracking-preview";
 import { getUberDirectTestConfig } from "@/lib/uber-direct";
+import { getDeliveryWorkflowMode } from "@/lib/delivery-workflow-mode";
 
 export const dynamic = "force-dynamic";
 export default function DeliveryTrackingPage() {
-  const enabled = Boolean(getUberDirectTestConfig());
+  const enabled = Boolean(getUberDirectTestConfig()) && getDeliveryWorkflowMode() !== "mock";
   return (
     <section className="mx-auto max-w-2xl px-4 py-7 sm:px-6 sm:py-10">
       <Link href="/delivery" className="focus-ring text-sm font-bold text-china-red underline">Back to delivery checkout</Link>

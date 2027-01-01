@@ -4,5 +4,10 @@
       "path": "/api/admin/auto-pickup",
       "schedule": "0 5 * * *"
     }
-  ]
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "uber-direct-integration": false
+    }
+  }
 }

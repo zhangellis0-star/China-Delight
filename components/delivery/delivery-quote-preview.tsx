@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import type { DeliveryWorkflowMode } from "@/lib/delivery-workflow-mode";
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, MapPin, Truck, UserRound, WalletCards } from "lucide-react";
 import { AddressAutocomplete } from "@/components/delivery/address-autocomplete";
@@ -23,8 +25,13 @@ function formatExpiry(value: string) {
   return new Date(value).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
-export function DeliveryQuotePreview() {
-  const { items } = useCart();
+export function DeliveryQuotePreview({ mode }: { mode: DeliveryWorkflowMode }) {
+  const { items, clearCart } = useCart();
+  const router = useRouter();
+  const [paying, setPaying] = useState(false);
+  const [paymentError, setPaymentError] = useState("");
+  const paymentLock = useRef(false);
+  const requestId = useRef<string | null>(null);
   const [address, setAddress] = useState(initialAddress);
   const [contact, setContact] = useState<DeliveryContact>({ name: "", phone: "", email: "" });
   const [driverNotes, setDriverNotes] = useState("");
@@ -71,6 +78,8 @@ export function DeliveryQuotePreview() {
   function clearReview() {
     setReviewed(false);
     setReviewError("");
+    setPaymentError("");
+    requestId.current = null;
   }
 
   function changeAddress(field: "street" | "unit" | "city" | "zip", value: string) {
@@ -163,6 +172,32 @@ export function DeliveryQuotePreview() {
     });
   }
 
+  async function payTestOrder() {
+    if (mode === "quote" || paymentLock.current || !reviewed || !validQuote || tipCents === null || totals.total === null) return;
+    paymentLock.current = true;
+    setPaying(true);
+    setPaymentError("");
+    requestId.current ??= crypto.randomUUID();
+    try {
+      const response = await fetch("/api/delivery/orders", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          requestId: requestId.current, confirmTestPayment: true,
+          address, contact, items, driverNotes, kitchenNotes: orderNotes,
+          dropoff, tipCents, expectedTotalCents: totals.total
+        })
+      });
+      const data = await response.json();
+      if (!response.ok || !data.order?.id || !data.order?.trackingToken) throw new Error(data.error || "Test payment could not be recorded.");
+      router.push(`/delivery/order/${encodeURIComponent(data.order.id)}#${encodeURIComponent(data.order.trackingToken)}`);
+      clearCart();
+    } catch (error) {
+      setPaymentError(error instanceof Error ? error.message : "Could not record test payment. Retry the same order.");
+      paymentLock.current = false;
+      setPaying(false);
+    }
+  }
+
   if (!items.length) {
     return (
       <div className="mt-6 rounded-lg border border-stone-200 bg-white p-8 text-center">
@@ -187,9 +222,10 @@ export function DeliveryQuotePreview() {
   return (
     <>
       <p className="mt-4 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm font-semibold text-amber-900">
-        Sandbox only — use sample contact details and an address. No order, payment or driver will be created.
+        {mode === "mock" ? "Offline sandbox — use sample details. Mileage, payment and driver progress are simulated. No external delivery requests." : mode === "uber" ? "Uber sandbox — use sample details. Payment is simulated. Only an explicit admin request can book a Robo Courier test delivery." : "Quote-only sandbox — use sample contact details. No order, payment or driver will be created."}
       </p>
-      <form onSubmit={reviewOrder} className="mt-6 grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-6">
+      <form onSubmit={reviewOrder} className="mt-6">
+        <fieldset disabled={paying} className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-6">
         <div className="grid min-w-0 gap-5">
           <section className={sectionClass}>
             <h2 className="flex items-center gap-2 text-xl font-black"><UserRound className="h-6 w-6 text-china-red" aria-hidden="true" /> Contact information</h2>
@@ -212,7 +248,12 @@ export function DeliveryQuotePreview() {
 
           <section className={sectionClass}>
             <h2 className="flex items-center gap-2 text-xl font-black"><MapPin className="h-6 w-6 text-china-red" aria-hidden="true" /> Delivery address</h2>
-            <AddressAutocomplete value={address.street} inputRef={addressRef} onChange={(value) => changeAddress("street", value)} onSelect={chooseAddress} />
+            {mode === "mock" ? (
+              <label className="grid gap-1 font-bold">Street address
+                <input ref={addressRef} required autoComplete="off" maxLength={150} value={address.street} onChange={e => changeAddress("street", e.target.value)} className={inputClass} placeholder="Sample street address" />
+                <span className="text-xs font-normal text-stone-600">Manual sample address in offline mode. No Google request is made.</span>
+              </label>
+            ) : <AddressAutocomplete value={address.street} inputRef={addressRef} onChange={(value) => changeAddress("street", value)} onSelect={chooseAddress} />}
             <label className="grid gap-1 font-bold">
               Apartment / unit (optional)
               <input autoComplete="address-line2" maxLength={50} value={address.unit} onChange={(e) => changeAddress("unit", e.target.value)} className={inputClass} />
@@ -240,7 +281,7 @@ export function DeliveryQuotePreview() {
                 <p className="flex items-center gap-2 font-black"><CheckCircle2 className="h-5 w-5" aria-hidden="true" /> Delivery available</p>
                 <p className="text-lg font-black">{validQuote.estimatedArrivalAt && Number.isFinite(Date.parse(validQuote.estimatedArrivalAt)) ? `Estimated arrival: ${formatExpiry(validQuote.estimatedArrivalAt)}` : `Estimated arrival in ${validQuote.durationMinutes} min`}</p>
                 <p className="text-sm">{displayDeliveryMiles(validQuote.distanceMeters)} driving miles · About {validQuote.durationMinutes} min · {dollars(validQuote.customerFeeCents)} fee</p>
-                <p className="text-xs">Uber&apos;s current estimate; actual arrival depends on food preparation and driver availability.</p>
+                <p className="text-xs">{mode === "mock" ? "Simulated mileage and arrival; not a real route or driver quote." : "Uber's current estimate; actual arrival depends on food preparation and driver availability."}</p>
                 <p className="text-xs">Estimate expires at {formatExpiry(validQuote.expiresAt)}.</p>
               </div>
             )}
@@ -290,7 +331,7 @@ export function DeliveryQuotePreview() {
 
           <section className={sectionClass}>
             <h2 className="flex items-center gap-2 text-xl font-black"><WalletCards className="h-6 w-6 text-china-red" aria-hidden="true" /> Payment</h2>
-            <p className="rounded-md bg-china-paper p-3 text-sm font-bold text-stone-700">Online prepayment required for delivery. Payment is not connected in this preview; no card details are collected.</p>
+            <p className="rounded-md bg-china-paper p-3 text-sm font-bold text-stone-700">{mode === "quote" ? "Online prepayment required for delivery. Payment is not connected in this preview; no card details are collected." : "Test payment only. Review your order and click Simulate payment. No card number or real charge is collected."}</p>
           </section>
         </div>
 
@@ -336,7 +377,7 @@ export function DeliveryQuotePreview() {
           <div className="rounded-lg border border-stone-200 bg-white p-4 sm:p-5">
             <h2 className="font-black">Delivery tracking</h2>
             <p className="mt-2 text-sm text-stone-600">An Uber tracking link becomes available when a delivery is booked. No driver has been requested for this cart.</p>
-            <Link href="/delivery/tracking" className="mt-3 inline-flex text-sm font-bold text-china-red underline">Test Uber tracking</Link>
+            {mode === "quote" ? <Link href="/delivery/tracking" className="mt-3 inline-flex text-sm font-bold text-china-red underline">Test Uber tracking</Link> : <Link href="/delivery/manage" className="mt-3 inline-flex text-sm font-bold text-china-red underline">Open test delivery management</Link>}
           </div>
           {reviewed && validQuote && tipCents !== null && (
             <div ref={reviewRef} tabIndex={-1} role="status" className="focus-ring rounded-lg border border-green-200 bg-green-50 p-4 text-green-950 sm:p-5">
@@ -349,10 +390,13 @@ export function DeliveryQuotePreview() {
                 {orderNotes.trim() && <div><dt className="font-bold">Kitchen notes</dt><dd>{orderNotes}</dd></div>}
                 <div className="flex justify-between gap-2 border-t border-green-200 pt-2 font-black"><dt>Estimated total</dt><dd>{dollars(totals.total!)}</dd></div>
               </dl>
-              <p className="mt-3 text-sm font-bold">This is a preview only. No order has been placed, and no customer or driver was charged or dispatched.</p>
+              <p className="mt-3 text-sm font-bold">{mode === "quote" ? "This is a preview only. No order has been placed, and no customer or driver was charged or dispatched." : "Confirm the simulated payment to save your local test order. No real payment or driver request occurs here."}</p>
+              {mode !== "quote" && <button type="button" onClick={payTestOrder} disabled={paying} className="focus-ring mt-4 min-h-12 w-full rounded-md bg-china-red px-4 py-3 font-black text-white disabled:opacity-50">{paying ? "Recording test payment..." : `Simulate payment — ${dollars(totals.total!)}`}</button>}
+              {paymentError && <p role="alert" className="mt-3 rounded-md bg-red-50 p-3 text-sm font-bold text-china-red">{paymentError}</p>}
             </div>
           )}
         </aside>
+        </fieldset>
       </form>
     </>
   );

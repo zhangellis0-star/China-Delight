@@ -1,5 +1,5 @@
-// Uber Direct credentials are read only by the server. This first phase has no
-// create-delivery endpoint and deliberately permits quotes only in local test mode.
+// Uber Direct credentials are read only by the server. The test workflow is
+// disabled in production and the sandbox dispatch write has an extra opt-in.
 export type UberDirectTestConfig = {
   clientId: string;
   clientSecret: string;
@@ -105,11 +105,13 @@ export async function getUberAccessToken(config: UberDirectTestConfig, fetcher: 
   return accessToken;
 }
 
-export async function requestUberDeliveryQuote(
+export type UberPickupWindow = { pickup_ready_dt: string; pickup_deadline_dt: string };
+export async function requestUberQuoteDetails(
   config: UberDirectTestConfig,
   destination: DeliveryAddress,
-  fetcher: Fetcher = fetch
-): Promise<DeliveryQuote> {
+  fetcher: Fetcher = fetch,
+  window?: UberPickupWindow
+): Promise<{ quote: DeliveryQuote; quoteId: string | null }> {
   const accessToken = await getUberAccessToken(config, fetcher);
   let quoteResponse: Response;
   try {
@@ -120,7 +122,8 @@ export async function requestUberDeliveryQuote(
         headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
         body: JSON.stringify({
           pickup_address: formatUberAddress(DELIVERY_PICKUP_ADDRESS),
-          dropoff_address: formatUberAddress(destination)
+          dropoff_address: formatUberAddress(destination),
+          ...window
         }),
         cache: "no-store",
         signal: AbortSignal.timeout(10000)
@@ -145,7 +148,7 @@ export async function requestUberDeliveryQuote(
     typeof data.expires !== "string" || !Number.isFinite(Date.parse(data.expires))
   ) throw new UberQuoteError("upstream");
 
-  return {
+  return { quoteId: typeof data.id === "string" && /^dqt_[A-Za-z0-9_-]{3,100}$/.test(data.id) ? data.id : null, quote: {
     feeCents: data.fee,
     durationMinutes: data.duration,
     pickupMinutes: typeof data.pickup_duration === "number" && Number.isFinite(data.pickup_duration) && data.pickup_duration >= 0
@@ -154,5 +157,9 @@ export async function requestUberDeliveryQuote(
     // still permits a duration estimate, but no invented timestamp.
     estimatedArrivalAt: typeof data.dropoff_eta === "string" && Number.isFinite(Date.parse(data.dropoff_eta)) ? data.dropoff_eta : null,
     expiresAt: data.expires
-  };
+  } };
+}
+
+export async function requestUberDeliveryQuote(config: UberDirectTestConfig, destination: DeliveryAddress, fetcher: Fetcher = fetch): Promise<DeliveryQuote> {
+  return (await requestUberQuoteDetails(config, destination, fetcher)).quote;
 }

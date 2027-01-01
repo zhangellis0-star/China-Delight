@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
-import { getUberDirectTestConfig, parseDeliveryAddress, UberQuoteError } from "@/lib/uber-direct";
+import { sameSandboxOrigin } from "@/lib/delivery-sandbox-http";
+import { parseDeliveryAddress, UberQuoteError } from "@/lib/uber-direct";
 
-import { DeliveryMileageError, getCustomerDeliveryQuote } from "@/lib/delivery-quote";
+import { DeliveryMileageError } from "@/lib/delivery-quote";
+import { requestWorkflowQuote } from "@/lib/delivery-workflow-quote";
+import { getDeliveryWorkflowMode } from "@/lib/delivery-workflow-mode";
 import { MAX_DELIVERY_MILES, deliveryMinimumRemainingCents } from "@/lib/delivery-pricing";
 import { priceCheckoutItems } from "@/lib/checkout-items";
 import { calculateCart, formatPrice } from "@/lib/pricing";
@@ -15,16 +18,15 @@ const json = (body: object, status = 200) =>
 
 // A client sees no credentials or configuration details.
 export async function GET() {
-  return json({ enabled: Boolean(getUberDirectTestConfig()) });
+  return json({ enabled: Boolean(getDeliveryWorkflowMode()), mode: getDeliveryWorkflowMode() });
 }
 
 export async function POST(request: Request) {
-  const config = getUberDirectTestConfig();
-  if (!config) return json({ error: "Delivery quote testing is disabled." }, 404);
+  const mode = getDeliveryWorkflowMode();
+  if (!mode) return json({ error: "Delivery quote testing is disabled." }, 404);
 
   // Reject cross-origin browser requests to this local-development utility.
-  const origin = request.headers.get("origin");
-  if (origin && origin !== new URL(request.url).origin) {
+  if (!sameSandboxOrigin(request)) {
     return json({ error: "Invalid request origin." }, 403);
   }
   let body: unknown;
@@ -49,8 +51,8 @@ export async function POST(request: Request) {
   if (remaining > 0) return json({ error: `Add ${formatPrice(remaining / 100)} more in food to qualify for delivery.` }, 422);
 
   try {
-    const quote = await getCustomerDeliveryQuote(config, address, process.env.GOOGLE_MAPS_API_KEY);
-    return json({ quote });
+    const quote = await requestWorkflowQuote(address);
+    return json({ quote, simulated: mode === "mock" });
   } catch (error) {
     if (error instanceof DeliveryMileageError) {
       if (error.kind === "outside_area") return json({ error: `This address is outside our ${MAX_DELIVERY_MILES}-mile driving-distance delivery area. Pickup is available.` }, 422);

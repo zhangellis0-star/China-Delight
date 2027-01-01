@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { getUberDirectTestConfig } from "@/lib/uber-direct";
+import { sameSandboxOrigin } from "@/lib/delivery-sandbox-http";
+import { getDeliveryWorkflowMode } from "@/lib/delivery-workflow-mode";
 import { isPlaceId, isPlaceSession, validPlaceQuery, PlacesError, suggestDeliveryAddresses, resolveDeliveryAddress } from "@/lib/delivery-places";
 
 export const dynamic = "force-dynamic";
@@ -8,9 +9,8 @@ const json = (body: object, status = 200) => NextResponse.json(body, { status, h
 
 // Server-only key; enabled only with the existing sandbox configuration.
 export async function POST(request: Request) {
-  if (!getUberDirectTestConfig()) return json({ error: "Address suggestions are disabled." }, 404);
-  const origin = request.headers.get("origin");
-  if (origin && origin !== new URL(request.url).origin) return json({ error: "Invalid request origin." }, 403);
+  if (!getDeliveryWorkflowMode() || getDeliveryWorkflowMode() === "mock") return json({ error: "Address suggestions are disabled." }, 404);
+  if (!sameSandboxOrigin(request)) return json({ error: "Invalid request origin." }, 403);
   let input: Record<string, unknown>;
   try {
     const text = await request.text();

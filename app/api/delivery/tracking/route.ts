@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getDeliveryWorkflowMode } from "@/lib/delivery-workflow-mode";
 import { getUberDirectTestConfig, UberQuoteError } from "@/lib/uber-direct";
 import { readTestDeliveryTracking, validTestDeliveryId } from "@/lib/delivery-tracking";
 
@@ -8,7 +9,7 @@ const json = (body: object, status = 200) => NextResponse.json(body, { status, h
 
 export async function GET() {
   const config = getUberDirectTestConfig();
-  if (!config) return json({ error: "Delivery tracking is disabled." }, 404);
+  if (!config || getDeliveryWorkflowMode() === "mock") return json({ error: "Delivery tracking is disabled." }, 404);
   // Only a specific, operator-configured test delivery can be read. No
   // arbitrary browser-supplied IDs and no customer/order PII are returned.
   const id = process.env.UBER_TEST_DELIVERY_ID?.trim();
