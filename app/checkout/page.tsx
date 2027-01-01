@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Clock, WalletCards } from "lucide-react";
 import { useCart } from "@/components/cart/cart-provider";
+import { DeliveryQuotePreview } from "@/components/delivery/delivery-quote-preview";
 import { customizationText } from "@/lib/order-display";
 import {
   ASAP_PICKUP_NOTE,
@@ -67,6 +68,8 @@ export default function CheckoutPage() {
   const closedMessageRef = useRef<HTMLParagraphElement>(null);
   const reviewRef = useRef<HTMLLabelElement>(null);
   const scheduleRef = useRef<HTMLDivElement>(null);
+  const [deliveryPreviewEnabled, setDeliveryPreviewEnabled] = useState(false);
+  const [deliveryPreviewSelected, setDeliveryPreviewSelected] = useState(false);
   const [tipChoice, setTipChoice] = useState<TipChoice>("none");
   const [customTip, setCustomTip] = useState("");
   const baseSubtotal = calculateCart(items).subtotal;
@@ -143,6 +146,17 @@ export default function CheckoutPage() {
       window.removeEventListener("focus", loadSettings);
       document.removeEventListener("visibilitychange", loadSettings);
     };
+  }, []);
+
+  // This is a dev-only quote preview. Never turn a delivery quote into a pickup order.
+  useEffect(() => {
+    if (process.env.NODE_ENV !== "development") return;
+    const controller = new AbortController();
+    fetch("/api/delivery/quote", { cache: "no-store", signal: controller.signal })
+      .then((response) => response.ok ? response.json() : null)
+      .then((data) => { if (!controller.signal.aborted) setDeliveryPreviewEnabled(data?.enabled === true); })
+      .catch(() => undefined);
+    return () => controller.abort();
   }, []);
 
   // Drop a chosen offer if the admin removed it, or if the cart no longer qualifies.
@@ -272,9 +286,28 @@ export default function CheckoutPage() {
     router.push(`/confirmation?order=${encodeURIComponent(data.orderNumber)}&ref=${encodeURIComponent(data.orderId ?? "")}`);
   }
 
+  if (deliveryPreviewEnabled && deliveryPreviewSelected) {
+    return (
+      <section className="mx-auto max-w-6xl px-4 py-7 sm:px-6 sm:py-10 lg:px-8">
+        <h1 className="text-3xl font-black sm:text-4xl">Checkout</h1>
+        <div className="mt-5 flex gap-2" aria-label="Fulfillment">
+          <button type="button" onClick={() => setDeliveryPreviewSelected(false)} className="focus-ring min-h-11 rounded-md border border-stone-300 bg-white px-4 font-black">Pickup</button>
+          <button type="button" aria-pressed="true" className="focus-ring min-h-11 rounded-md border border-china-red bg-red-50 px-4 font-black text-china-red">Delivery test</button>
+        </div>
+        <DeliveryQuotePreview />
+      </section>
+    );
+  }
+
   return (
     <section className={`mx-auto max-w-6xl px-4 py-7 sm:px-6 sm:py-10 lg:px-8 ${items.length > 0 ? "pb-28 lg:pb-10" : ""}`}>
       <h1 className="text-3xl font-black sm:text-4xl">Checkout</h1>
+      {deliveryPreviewEnabled && (
+        <div className="mt-5 flex gap-2" aria-label="Fulfillment">
+          <button type="button" aria-pressed="true" className="focus-ring min-h-11 rounded-md border border-china-red bg-red-50 px-4 font-black text-china-red">Pickup</button>
+          <button type="button" onClick={() => setDeliveryPreviewSelected(true)} disabled={loading} className="focus-ring min-h-11 rounded-md border border-stone-300 bg-white px-4 font-black disabled:opacity-50">Delivery test</button>
+        </div>
+      )}
       <form id="checkout-form" noValidate onSubmit={submitOrder} className="mt-6 grid gap-5 sm:mt-8 lg:grid-cols-[1fr_340px] lg:gap-6">
         <div className="grid gap-4 rounded-lg border border-stone-200 bg-white p-4 shadow-sm sm:gap-5 sm:p-5">
           {fieldErrorMessage && <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm font-bold text-china-red">{fieldErrorMessage}</p>}

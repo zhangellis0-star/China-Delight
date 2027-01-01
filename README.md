@@ -270,3 +270,30 @@ Open `http://localhost:3000`, search for a dish on the order page, add it to car
 3. If Telegram is configured, the new-order alert is delivered to the configured chat.
 
 Website orders are pickup only; delivery links go to DoorDash, Uber Eats, or Grubhub.
+
+## Uber Direct delivery quote preview (sandbox only)
+
+This branch adds the first phase of the delivery integration. With the Uber
+Direct developer dashboard in **Test mode**, copy the Client ID, Client Secret
+and Customer ID into the corresponding `UBER_*` entries in your local
+`.env.local`. Set `UBER_ENVIRONMENT=test`. Do not commit credentials or add
+them to production for this preview.
+
+1. Start the existing development server with `npm run dev`.
+2. Open `http://localhost:3000/checkout` and select **Delivery test**.
+3. Use a sample address (for example, 338 Main St, Winsted, CT 06098).
+4. Get a quote to check the fee, estimated duration and expiry. Changing the
+   address clears the quote; select Pickup to return to the existing checkout.
+
+The server makes only the OAuth and Create Quote requests; it does not submit
+an order, charge a card, change the cart, or dispatch a driver. The restaurant's
+pickup address is fixed server-side. The endpoint is disabled unless running
+in development with test credentials. No Supabase credentials are needed for
+this quote preview. Keep the existing checkout API pickup-only until online
+payment, delivery-order persistence and safe driver dispatch are implemented.
+Sandbox prices and time estimates are not guaranteed production rates.
+
+Do not use real customer addresses for this preview. The next phase requires
+an online payment provider integration (Honor POS API access is not yet
+confirmed), server-side checkout/fee validation, order persistence and a
+verified payment before any delivery can be requested.
