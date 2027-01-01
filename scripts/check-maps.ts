@@ -8,7 +8,9 @@ import { customerDeliveryFeeCents, METERS_PER_MILE } from "@/lib/delivery-pricin
 import type { DeliveryAddress } from "@/lib/uber-direct";
 
 const key = process.env.GOOGLE_MAPS_API_KEY?.trim();
-const sample: DeliveryAddress = { street: "200 New Hartford Road", city: "Winsted", state: "CT", zip: "06098", unit: "" };
+// Winchester Town Hall is a different, public address from the restaurant.
+// Avoid a zero-mile route: Google may omit default-valued distanceMeters.
+const sample: DeliveryAddress = { street: "338 Main Street", city: "Winsted", state: "CT", zip: "06098", unit: "" };
 let failed = false;
 function report(label: string, error: unknown) {
   failed = true;
@@ -17,6 +19,16 @@ function report(label: string, error: unknown) {
     if (error.failure) {
       console.log("  HTTP:", error.failure.httpStatus, "status:", error.failure.status ?? "unknown", "reason:", error.failure.reason ?? "not provided");
       console.log("  " + googleMapsFailureHint(error.failure));
+    } else if (error instanceof DeliveryMileageError && error.stage) {
+      const hints = {
+        transport: "The connection to Routes failed or timed out.",
+        response: "Routes returned an invalid or unreadable JSON response.",
+        pickup_geocode: "Google could not precisely resolve the restaurant pickup address.",
+        destination_geocode: "Google could not precisely resolve the destination address.",
+        no_route: "Google returned no driving route.",
+        distance: "Google returned a route without a valid distance. Check the origin and destination."
+      };
+      console.log("  Routes diagnostic:", error.stage, "—", hints[error.stage]);
     } else if (error.kind === "address") {
       console.log("  Google did not return a complete routable address. Check manually or try another sample address.");
     } else {
@@ -36,7 +48,7 @@ async function main() {
   console.log("Google key found. Checking Places API (New) and Routes API with a public sample address.");
   const session = randomUUID();
   try {
-    const suggestions = await suggestDeliveryAddresses(key, "200 New Hartford Road Winsted CT", session);
+    const suggestions = await suggestDeliveryAddresses(key, `${sample.street} ${sample.city} ${sample.state}`, session);
     console.log("Places Autocomplete: OK —", suggestions.length, "suggestion(s)");
     if (suggestions.length) {
       try {

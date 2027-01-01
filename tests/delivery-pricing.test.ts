@@ -96,3 +96,18 @@ test("eligible addresses return only the customer price and estimated delivery t
     assert.equal("feeCents" in quote, false);
   }
 });
+
+test("diagnoses a successful HTTP route reply with an omitted distance without guessing zero miles", async () => {
+  await assert.rejects(
+    requestDrivingDistance("test-key", address, mockProvider([Response.json({ routes: [{}] })])),
+    error => error instanceof DeliveryMileageError && error.kind === "upstream" && error.stage === "distance"
+  );
+  await assert.rejects(
+    requestDrivingDistance("test-key", address, mockProvider([Response.json({ routes: [{ distanceMeters: 4000 }], geocodingResults: { origin: { partialMatch: true } } })])),
+    error => error instanceof DeliveryMileageError && error.stage === "pickup_geocode"
+  );
+  await assert.rejects(
+    requestDrivingDistance("test-key", address, (async () => { throw new Error("fixture timeout"); }) as typeof fetch),
+    error => error instanceof DeliveryMileageError && error.stage === "transport"
+  );
+});

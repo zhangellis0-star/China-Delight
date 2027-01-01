@@ -12,8 +12,10 @@ export type CustomerDeliveryQuote = {
   expiresAt: string;
 };
 
+export type DeliveryMileageStage = "transport" | "response" | "pickup_geocode" | "destination_geocode" | "no_route" | "distance";
+
 export class DeliveryMileageError extends Error {
-  constructor(public readonly kind: "config" | "address" | "outside_area" | "upstream" | "rate_limit", public readonly failure: GoogleMapsFailure | null = null) {
+  constructor(public readonly kind: "config" | "address" | "outside_area" | "upstream" | "rate_limit", public readonly failure: GoogleMapsFailure | null = null, public readonly stage: DeliveryMileageStage | null = null) {
     super(kind);
     this.name = "DeliveryMileageError";
   }
@@ -58,7 +60,7 @@ export async function requestDrivingDistance(
       signal: AbortSignal.timeout(10000)
     });
   } catch {
-    throw new DeliveryMileageError("upstream");
+    throw new DeliveryMileageError("upstream", null, "transport");
   }
   if (!response.ok) {
     const failure = await readGoogleMapsFailure(response);
@@ -70,14 +72,16 @@ export async function requestDrivingDistance(
     routes?: Array<{ distanceMeters?: unknown }>;
     geocodingResults?: { origin?: GeocodedWaypoint; destination?: GeocodedWaypoint };
   } | null;
-  if (!data || typeof data !== "object") throw new DeliveryMileageError("upstream");
-  if (failedGeocode(data.geocodingResults?.origin)) throw new DeliveryMileageError("upstream");
-  if (failedGeocode(data.geocodingResults?.destination)) throw new DeliveryMileageError("address");
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new DeliveryMileageError("upstream", null, "response");
+  if (failedGeocode(data.geocodingResults?.origin)) throw new DeliveryMileageError("upstream", null, "pickup_geocode");
+  if (failedGeocode(data.geocodingResults?.destination)) throw new DeliveryMileageError("address", null, "destination_geocode");
   const firstRoute = Array.isArray(data.routes) ? data.routes[0] : undefined;
-  if (!firstRoute) throw new DeliveryMileageError("address");
+  if (!firstRoute) throw new DeliveryMileageError("address", null, "no_route");
   const distance = firstRoute.distanceMeters;
   if (typeof distance !== "number" || !Number.isSafeInteger(distance) || distance < 0) {
-    throw new DeliveryMileageError("upstream");
+    // An omitted distance can be a protobuf default of zero, but must not
+    // be treated as a verified distance for arbitrary customer addresses.
+    throw new DeliveryMileageError("upstream", null, "distance");
   }
   return distance;
 }
