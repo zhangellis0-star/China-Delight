@@ -1,6 +1,8 @@
 import { customerDeliveryFeeCents } from "@/lib/delivery-pricing";
 import { DELIVERY_PICKUP_ADDRESS, requestUberDeliveryQuote } from "@/lib/uber-direct";
 import type { DeliveryAddress, UberDirectTestConfig } from "@/lib/uber-direct";
+import { readGoogleMapsFailure } from "@/lib/google-maps-error";
+import type { GoogleMapsFailure } from "@/lib/google-maps-error";
 
 export type CustomerDeliveryQuote = {
   customerFeeCents: number;
@@ -11,7 +13,7 @@ export type CustomerDeliveryQuote = {
 };
 
 export class DeliveryMileageError extends Error {
-  constructor(public readonly kind: "config" | "address" | "outside_area" | "upstream" | "rate_limit") {
+  constructor(public readonly kind: "config" | "address" | "outside_area" | "upstream" | "rate_limit", public readonly failure: GoogleMapsFailure | null = null) {
     super(kind);
     this.name = "DeliveryMileageError";
   }
@@ -58,9 +60,12 @@ export async function requestDrivingDistance(
   } catch {
     throw new DeliveryMileageError("upstream");
   }
-  if ([401, 403].includes(response.status)) throw new DeliveryMileageError("config");
-  if (response.status === 429) throw new DeliveryMileageError("rate_limit");
-  if (!response.ok) throw new DeliveryMileageError("upstream");
+  if (!response.ok) {
+    const failure = await readGoogleMapsFailure(response);
+    if ([401, 403].includes(response.status)) throw new DeliveryMileageError("config", failure);
+    if (response.status === 429) throw new DeliveryMileageError("rate_limit", failure);
+    throw new DeliveryMileageError("upstream", failure);
+  }
   const data = await response.json().catch(() => null) as {
     routes?: Array<{ distanceMeters?: unknown }>;
     geocodingResults?: { origin?: GeocodedWaypoint; destination?: GeocodedWaypoint };

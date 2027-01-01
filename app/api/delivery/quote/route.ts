@@ -4,7 +4,7 @@ import { parseDeliveryAddress, UberQuoteError } from "@/lib/uber-direct";
 
 import { DeliveryMileageError } from "@/lib/delivery-quote";
 import { requestWorkflowQuote } from "@/lib/delivery-workflow-quote";
-import { getDeliveryWorkflowMode } from "@/lib/delivery-workflow-mode";
+import { getDeliveryWorkflowMode, usesGoogleDeliveryMaps } from "@/lib/delivery-workflow-mode";
 import { MAX_DELIVERY_MILES, deliveryMinimumRemainingCents } from "@/lib/delivery-pricing";
 import { priceCheckoutItems } from "@/lib/checkout-items";
 import { calculateCart, formatPrice } from "@/lib/pricing";
@@ -18,7 +18,7 @@ const json = (body: object, status = 200) =>
 
 // A client sees no credentials or configuration details.
 export async function GET() {
-  return json({ enabled: Boolean(getDeliveryWorkflowMode()), mode: getDeliveryWorkflowMode() });
+  return json({ enabled: Boolean(getDeliveryWorkflowMode()), mode: getDeliveryWorkflowMode(), googleMaps: usesGoogleDeliveryMaps() });
 }
 
 export async function POST(request: Request) {
@@ -52,12 +52,15 @@ export async function POST(request: Request) {
 
   try {
     const quote = await requestWorkflowQuote(address);
-    return json({ quote, simulated: mode === "mock" });
+    return json({ quote, simulated: mode === "mock", distanceSimulated: !usesGoogleDeliveryMaps() });
   } catch (error) {
     if (error instanceof DeliveryMileageError) {
       if (error.kind === "outside_area") return json({ error: `This address is outside our ${MAX_DELIVERY_MILES}-mile driving-distance delivery area. Pickup is available.` }, 422);
       if (error.kind === "address") return json({ error: "We could not find a driving route to this address. Check the address and try again." }, 422);
-      if (error.kind === "config") return json({ error: "Local setup: add a valid GOOGLE_MAPS_API_KEY with the Routes API enabled, then restart the server." }, 503);
+      if (error.kind === "config") {
+        console.warn("[delivery/quote] Google access denied; run npm run check:maps", error.failure);
+        return json({ error: "We cannot verify your driving distance right now. Please try again or choose pickup." }, 503);
+      }
       if (error.kind === "rate_limit") return json({ error: "Mileage check limit reached. Please try again later." }, 429);
       return json({ error: "We could not verify driving distance. Please try again." }, 502);
     }

@@ -38,6 +38,45 @@ Test data persists in the ignored local file `.tools/delivery-test-orders.json`.
 Use only fictitious data. To clear, stop the local server and delete that file.
 The local store is not a production database; do not commit it.
 
+## Real maps with simulated payment and drivers (recommended map test)
+
+The normal offline mode skips Places and Routes. To test actual address
+autocomplete, address components and driving distance without using Uber,
+first verify the Google key:
+
+```bash
+npm run check:maps
+```
+
+This checks both API services with a public sample address and never prints the
+key, upstream error message or account metadata. It may count toward the API's
+usage quota. If the result is HTTP 403 / ACCESS_DENIED, check **Billing → Your
+projects** in Google Cloud; billing must be active and linked to the exact
+project that owns a standard Maps key, not merely active on another account.
+Also confirm **Places API (New)** and **Routes API** are enabled and allowed.
+
+For no-cost prototyping, Google offers an official
+[Maps Demo Key](https://developers.google.com/maps/demo-key) with limited daily
+requests to supported APIs, including Places and Compute Routes. This key is
+not suitable for production. Replace the value of GOOGLE_MAPS_API_KEY privately
+in .env.local with the demo key or a correctly configured ordinary key. Never
+commit credentials.
+
+Once the check passes, set:
+
+```env
+DELIVERY_TEST_MODE=mock
+DELIVERY_TEST_MAPS=google
+```
+
+Restart the local server and type an address in Delivery checkout; select a
+suggestion, then check delivery availability. The selected address and calculated
+driving mileage are real, with the existing $25 minimum, $5.99/$8.99 fees and
+9-mile limit. Arrival time, driver and payment are still simulated. If Google
+rejects a route, the checkout does not guess mileage or silently use the offline
+distance. To return to completely offline testing, remove DELIVERY_TEST_MAPS or
+set it to `offline`. Keep all Google/Uber credentials server-only.
+
 ## Real provider sandbox integration test (optional)
 
 Fix Google permissions first: the same Google Cloud project owning

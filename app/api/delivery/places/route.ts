@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { sameSandboxOrigin } from "@/lib/delivery-sandbox-http";
-import { getDeliveryWorkflowMode } from "@/lib/delivery-workflow-mode";
+import { usesGoogleDeliveryMaps } from "@/lib/delivery-workflow-mode";
 import { isPlaceId, isPlaceSession, validPlaceQuery, PlacesError, suggestDeliveryAddresses, resolveDeliveryAddress } from "@/lib/delivery-places";
 
 export const dynamic = "force-dynamic";
@@ -9,7 +9,7 @@ const json = (body: object, status = 200) => NextResponse.json(body, { status, h
 
 // Server-only key; enabled only with the existing sandbox configuration.
 export async function POST(request: Request) {
-  if (!getDeliveryWorkflowMode() || getDeliveryWorkflowMode() === "mock") return json({ error: "Address suggestions are disabled." }, 404);
+  if (!usesGoogleDeliveryMaps()) return json({ error: "Address suggestions are disabled." }, 404);
   if (!sameSandboxOrigin(request)) return json({ error: "Invalid request origin." }, 403);
   let input: Record<string, unknown>;
   try {
@@ -31,7 +31,10 @@ export async function POST(request: Request) {
     return json({ error: "Invalid address search." }, 400);
   } catch (error) {
     if (error instanceof PlacesError) {
-      if (error.kind === "config") return json({ error: "Enable Places API (New) for the local Google Maps key, or enter your address manually." }, 503);
+      if (error.kind === "config") {
+        console.warn("[delivery/places] Google access denied; run npm run check:maps", error.failure);
+        return json({ error: "Address suggestions are temporarily unavailable. Enter your address manually." }, 503);
+      }
       if (error.kind === "address") return json({ error: "Choose a complete Connecticut street address, or enter it manually." }, 422);
       if (error.kind === "rate_limit") return json({ error: "Address search limit reached. Enter the address manually." }, 429);
     }

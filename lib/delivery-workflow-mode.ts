@@ -15,3 +15,10 @@ export function canCreateTestOrders(mode: DeliveryWorkflowMode | null): mode is 
 export function canRequestUberSandbox(env: Env = process.env): boolean {
   return getDeliveryWorkflowMode(env) === "uber" && env.UBER_SANDBOX_DISPATCH_ENABLED === "true";
 }
+
+// The offline mode stays offline by default. Opt into real map requests only,
+// independently of the mock driver and simulated payment. Never in production.
+export function usesGoogleDeliveryMaps(env: Env = process.env): boolean {
+  const mode = getDeliveryWorkflowMode(env);
+  return mode !== null && (mode !== "mock" || env.DELIVERY_TEST_MAPS === "google");
+}

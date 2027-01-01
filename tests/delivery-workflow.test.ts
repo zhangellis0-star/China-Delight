@@ -35,7 +35,7 @@ test("offline test order workflow is durable, repriced, idempotent, paid, privat
   let calls = 0;
   try {
     process.chdir(dir);
-    Object.assign(process.env, { NODE_ENV: "development", DELIVERY_TEST_MODE: "mock", DELIVERY_TEST_DISTANCE_MILES: "3", DELIVERY_TEST_ADMIN_PASSWORD: "local-test-fixture" });
+    Object.assign(process.env, { NODE_ENV: "development", DELIVERY_TEST_MODE: "mock", DELIVERY_TEST_MAPS: "offline", DELIVERY_TEST_DISTANCE_MILES: "3", DELIVERY_TEST_ADMIN_PASSWORD: "local-test-fixture" });
     globalThis.fetch = (async () => { calls++; throw new Error("Network call in mock mode"); }) as typeof fetch;
     const { createSandboxOrder, listSandboxOrders, getSandboxCustomerOrder, actOnSandboxOrder } = await import("@/lib/delivery-sandbox-orders");
     const { isSandboxAdmin, signSandboxAdmin, sandboxPasswordMatches } = await import("@/lib/delivery-sandbox-auth");
@@ -78,7 +78,7 @@ test("offline test order workflow is durable, repriced, idempotent, paid, privat
   } finally {
     globalThis.fetch = originalFetch;
     process.chdir(cwd);
-    for (const key of ["NODE_ENV","DELIVERY_TEST_MODE","DELIVERY_TEST_DISTANCE_MILES","DELIVERY_TEST_ADMIN_PASSWORD"]) {
+    for (const key of ["NODE_ENV","DELIVERY_TEST_MODE","DELIVERY_TEST_MAPS","DELIVERY_TEST_DISTANCE_MILES","DELIVERY_TEST_ADMIN_PASSWORD"]) {
       if (old[key] === undefined) delete (process.env as Record<string,string|undefined>)[key]; else process.env[key] = old[key];
     }
     await rm(dir, { recursive: true, force: true });

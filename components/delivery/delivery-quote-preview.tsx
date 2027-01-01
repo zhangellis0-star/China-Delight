@@ -25,7 +25,7 @@ function formatExpiry(value: string) {
   return new Date(value).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
-export function DeliveryQuotePreview({ mode }: { mode: DeliveryWorkflowMode }) {
+export function DeliveryQuotePreview({ mode, useGoogleMaps }: { mode: DeliveryWorkflowMode; useGoogleMaps: boolean }) {
   const { items, clearCart } = useCart();
   const router = useRouter();
   const [paying, setPaying] = useState(false);
@@ -222,7 +222,7 @@ export function DeliveryQuotePreview({ mode }: { mode: DeliveryWorkflowMode }) {
   return (
     <>
       <p className="mt-4 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm font-semibold text-amber-900">
-        {mode === "mock" ? "Offline sandbox — use sample details. Mileage, payment and driver progress are simulated. No external delivery requests." : mode === "uber" ? "Uber sandbox — use sample details. Payment is simulated. Only an explicit admin request can book a Robo Courier test delivery." : "Quote-only sandbox — use sample contact details. No order, payment or driver will be created."}
+        {mode === "mock" ? (useGoogleMaps ? "Maps test sandbox — Google verifies addresses and road mileage. Use sample details; payment, arrival time and driver progress are simulated." : "Offline sandbox — use sample details. Mileage, payment and driver progress are simulated. No external delivery requests.") : mode === "uber" ? "Uber sandbox — use sample details. Payment is simulated. Only an explicit admin request can book a Robo Courier test delivery." : "Quote-only sandbox — use sample contact details. No order, payment or driver will be created."}
       </p>
       <form onSubmit={reviewOrder} className="mt-6">
         <fieldset disabled={paying} className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-6">
@@ -248,7 +248,7 @@ export function DeliveryQuotePreview({ mode }: { mode: DeliveryWorkflowMode }) {
 
           <section className={sectionClass}>
             <h2 className="flex items-center gap-2 text-xl font-black"><MapPin className="h-6 w-6 text-china-red" aria-hidden="true" /> Delivery address</h2>
-            {mode === "mock" ? (
+            {!useGoogleMaps ? (
               <label className="grid gap-1 font-bold">Street address
                 <input ref={addressRef} required autoComplete="off" maxLength={150} value={address.street} onChange={e => changeAddress("street", e.target.value)} className={inputClass} placeholder="Sample street address" />
                 <span className="text-xs font-normal text-stone-600">Manual sample address in offline mode. No Google request is made.</span>
@@ -281,7 +281,7 @@ export function DeliveryQuotePreview({ mode }: { mode: DeliveryWorkflowMode }) {
                 <p className="flex items-center gap-2 font-black"><CheckCircle2 className="h-5 w-5" aria-hidden="true" /> Delivery available</p>
                 <p className="text-lg font-black">{validQuote.estimatedArrivalAt && Number.isFinite(Date.parse(validQuote.estimatedArrivalAt)) ? `Estimated arrival: ${formatExpiry(validQuote.estimatedArrivalAt)}` : `Estimated arrival in ${validQuote.durationMinutes} min`}</p>
                 <p className="text-sm">{displayDeliveryMiles(validQuote.distanceMeters)} driving miles · About {validQuote.durationMinutes} min · {dollars(validQuote.customerFeeCents)} fee</p>
-                <p className="text-xs">{mode === "mock" ? "Simulated mileage and arrival; not a real route or driver quote." : "Uber's current estimate; actual arrival depends on food preparation and driver availability."}</p>
+                <p className="text-xs">{mode === "mock" ? (useGoogleMaps ? "Road mileage from Google Maps. Arrival time and driver are simulated." : "Simulated mileage and arrival; not a real route or driver quote.") : "Uber's current estimate; actual arrival depends on food preparation and driver availability."}</p>
                 <p className="text-xs">Estimate expires at {formatExpiry(validQuote.expiresAt)}.</p>
               </div>
             )}

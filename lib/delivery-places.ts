@@ -1,9 +1,11 @@
 import { parseDeliveryAddress } from "@/lib/uber-direct";
 import type { DeliveryAddress } from "@/lib/uber-direct";
+import { readGoogleMapsFailure } from "@/lib/google-maps-error";
+import type { GoogleMapsFailure } from "@/lib/google-maps-error";
 
 export type PlaceSuggestion = { id: string; text: string };
 export class PlacesError extends Error {
-  constructor(public readonly kind: "config" | "address" | "rate_limit" | "upstream") { super(kind); }
+  constructor(public readonly kind: "config" | "address" | "rate_limit" | "upstream", public readonly failure: GoogleMapsFailure | null = null) { super(kind); }
 }
 const PLACE_ID = /^[A-Za-z0-9_-]{1,300}$/;
 const SESSION = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
@@ -26,10 +28,13 @@ async function googlePlacesRequest(key: string | undefined, endpoint: string, in
       headers: { "Content-Type": "application/json", "X-Goog-Api-Key": key.trim(), "X-Goog-FieldMask": fields }
     });
   } catch { throw new PlacesError("upstream"); }
-  if ([401, 403].includes(response.status)) throw new PlacesError("config");
-  if (response.status === 429) throw new PlacesError("rate_limit");
-  if (response.status === 404) throw new PlacesError("address");
-  if (!response.ok) throw new PlacesError("upstream");
+  if (!response.ok) {
+    const failure = await readGoogleMapsFailure(response);
+    if ([401, 403].includes(response.status)) throw new PlacesError("config", failure);
+    if (response.status === 429) throw new PlacesError("rate_limit", failure);
+    if (response.status === 404) throw new PlacesError("address", failure);
+    throw new PlacesError("upstream", failure);
+  }
   const value = await response.json().catch(() => null);
   if (!value || typeof value !== "object") throw new PlacesError("upstream");
   return value;
