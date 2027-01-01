@@ -1,26 +1,68 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { MapPin, Truck } from "lucide-react";
-import { formatPrice } from "@/lib/pricing";
+import { CheckCircle2, MapPin, Truck, UserRound, WalletCards } from "lucide-react";
+import { useCart } from "@/components/cart/cart-provider";
+import { customerFieldLimits } from "@/lib/checkout-limits";
+import { deliveryContactError, deliveryPreviewTotals, deliveryTipCents, isCurrentDeliveryQuote } from "@/lib/delivery-checkout-preview";
+import type { DeliveryContact, DeliveryTipChoice } from "@/lib/delivery-checkout-preview";
+import { customizationText } from "@/lib/order-display";
+import { calculateCart, formatPrice } from "@/lib/pricing";
 import type { DeliveryAddress } from "@/lib/uber-direct";
 import type { CustomerDeliveryQuote } from "@/lib/delivery-quote";
 import { displayDeliveryMiles, LOCAL_DELIVERY_FEE_CENTS, LOCAL_DELIVERY_MILES, EXTENDED_DELIVERY_FEE_CENTS, MAX_DELIVERY_MILES } from "@/lib/delivery-pricing";
 
 const initialAddress: DeliveryAddress = { street: "", unit: "", city: "Winsted", state: "CT", zip: "06098" };
+const inputClass = "focus-ring h-12 w-full min-w-0 rounded-md border border-stone-300 bg-white px-3 font-normal";
+const sectionClass = "grid gap-4 rounded-lg border border-stone-200 bg-white p-4 shadow-sm sm:p-5";
+const dollars = (cents: number) => formatPrice(cents / 100);
 
 function formatExpiry(value: string) {
   return new Date(value).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
 export function DeliveryQuotePreview() {
+  const { items } = useCart();
   const [address, setAddress] = useState(initialAddress);
+  const [contact, setContact] = useState<DeliveryContact>({ name: "", phone: "", email: "" });
+  const [driverNotes, setDriverNotes] = useState("");
+  const [orderNotes, setOrderNotes] = useState("");
+  const [dropoff, setDropoff] = useState<"meet" | "door">("meet");
+  const [tipChoice, setTipChoice] = useState<DeliveryTipChoice>("none");
+  const [customTip, setCustomTip] = useState("");
   const [quote, setQuote] = useState<CustomerDeliveryQuote | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [reviewError, setReviewError] = useState("");
+  const [reviewed, setReviewed] = useState(false);
   const activeRequest = useRef<AbortController | null>(null);
+  const reviewRef = useRef<HTMLDivElement>(null);
+  const addressRef = useRef<HTMLInputElement>(null);
+  const tipCents = deliveryTipCents(tipChoice, customTip, calculateCart(items).subtotal);
+  const validQuote = isCurrentDeliveryQuote(quote) ? quote : null;
+  const totals = deliveryPreviewTotals(items, tipCents ?? 0, validQuote?.customerFeeCents ?? null);
 
   useEffect(() => () => activeRequest.current?.abort(), []);
+  useEffect(() => {
+    if (!quote) return;
+    const expiry = Date.parse(quote.expiresAt);
+    const timer = window.setInterval(() => {
+      if (Date.now() < expiry) return;
+      setQuote(null);
+      setReviewed(false);
+      setError("Your delivery estimate expired. Please check availability again.");
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [quote]);
+
+  // Returning to the page/cart or editing details never submits or saves a test order.
+  useEffect(() => { setReviewed(false); }, [items]);
+
+  function clearReview() {
+    setReviewed(false);
+    setReviewError("");
+  }
 
   function changeAddress(field: "street" | "unit" | "city" | "zip", value: string) {
     activeRequest.current?.abort();
@@ -29,17 +71,30 @@ export function DeliveryQuotePreview() {
     setQuote(null);
     setError("");
     setLoading(false);
+    clearReview();
   }
 
-  async function getQuote(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function changeContact(field: keyof DeliveryContact, value: string) {
+    setContact((previous) => ({ ...previous, [field]: value }));
+    clearReview();
+  }
+
+  async function getQuote() {
+    if (!address.street.trim() || !address.city.trim() || !/^\d{5}(?:-\d{4})?$/.test(address.zip.trim())) {
+      setError("Enter a street, city and valid ZIP code.");
+      addressRef.current?.focus();
+      return;
+    }
     activeRequest.current?.abort();
     const controller = new AbortController();
     activeRequest.current = controller;
     setQuote(null);
+    clearReview();
     setError("");
     setLoading(true);
     try {
+      // Contact information, notes and tips remain in this page. Only the
+      // test destination is sent to the existing server-side quote API.
       const response = await fetch("/api/delivery/quote", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -48,8 +103,8 @@ export function DeliveryQuotePreview() {
       });
       const data = await response.json();
       if (activeRequest.current !== controller) return;
-      if (!response.ok || !data.quote) {
-        setError(typeof data.error === "string" ? data.error : "Could not get a delivery quote.");
+      if (!response.ok || !isCurrentDeliveryQuote(data.quote)) {
+        setError(typeof data.error === "string" ? data.error : "Could not get a current delivery quote. Please try again.");
         return;
       }
       setQuote(data.quote);
@@ -63,82 +118,195 @@ export function DeliveryQuotePreview() {
     }
   }
 
+  function reviewOrder(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!items.length) return;
+    const contactError = deliveryContactError(contact);
+    if (contactError) { setReviewError(contactError); return; }
+    if (!isCurrentDeliveryQuote(quote)) { setReviewError("Check delivery availability for your address first."); return; }
+    if (tipCents === null) { setReviewError("Enter a valid custom tip (up to two decimal places)."); return; }
+    setReviewError("");
+    setReviewed(true);
+    window.requestAnimationFrame(() => {
+      reviewRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      reviewRef.current?.focus({ preventScroll: true });
+    });
+  }
+
+  if (!items.length) {
+    return (
+      <div className="mt-6 rounded-lg border border-stone-200 bg-white p-8 text-center">
+        <p className="text-lg font-bold">Your cart is empty.</p>
+        <Link href="/order" className="focus-ring mt-5 inline-flex rounded-md bg-china-red px-5 py-3 font-black text-white">Start an order</Link>
+      </div>
+    );
+  }
+
   return (
-    <div className="mt-6 grid gap-5 lg:grid-cols-[1fr_340px]">
-      <form onSubmit={getQuote} className="grid gap-4 rounded-lg border border-stone-200 bg-white p-4 shadow-sm sm:p-5">
-        <div className="flex items-center gap-2 text-xl font-black">
-          <MapPin className="h-6 w-6 text-china-red" aria-hidden="true" />
-          Delivery address
+    <>
+      <p className="mt-4 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm font-semibold text-amber-900">
+        Sandbox only — use sample contact details and an address. No order, payment or driver will be created.
+      </p>
+      <form onSubmit={reviewOrder} className="mt-6 grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-6">
+        <div className="grid min-w-0 gap-5">
+          <section className={sectionClass}>
+            <h2 className="flex items-center gap-2 text-xl font-black"><UserRound className="h-6 w-6 text-china-red" aria-hidden="true" /> Contact information</h2>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="grid gap-1 font-bold">
+                Full name
+                <input required autoComplete="name" maxLength={customerFieldLimits.name} value={contact.name} onChange={(e) => changeContact("name", e.target.value)} className={inputClass} placeholder="Full name" />
+              </label>
+              <label className="grid gap-1 font-bold">
+                Phone number
+                <input required type="tel" autoComplete="tel" maxLength={customerFieldLimits.phone} value={contact.phone} onChange={(e) => changeContact("phone", e.target.value)} className={inputClass} placeholder="(860) 555-0100" />
+              </label>
+              <label className="grid gap-1 font-bold sm:col-span-2">
+                Email
+                <input required type="email" autoComplete="email" maxLength={customerFieldLimits.email} value={contact.email} onChange={(e) => changeContact("email", e.target.value)} className={inputClass} placeholder="you@example.com" />
+                <span className="text-xs font-normal text-stone-600">For order confirmations and delivery updates when online ordering goes live.</span>
+              </label>
+            </div>
+          </section>
+
+          <section className={sectionClass}>
+            <h2 className="flex items-center gap-2 text-xl font-black"><MapPin className="h-6 w-6 text-china-red" aria-hidden="true" /> Delivery address</h2>
+            <label className="grid gap-1 font-bold">
+              Street address
+              <input ref={addressRef} required autoComplete="address-line1" maxLength={150} value={address.street} onChange={(e) => changeAddress("street", e.target.value)} className={inputClass} placeholder="Street number and name" />
+            </label>
+            <label className="grid gap-1 font-bold">
+              Apartment / unit (optional)
+              <input autoComplete="address-line2" maxLength={50} value={address.unit} onChange={(e) => changeAddress("unit", e.target.value)} className={inputClass} />
+            </label>
+            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_88px_minmax(0,1fr)]">
+              <label className="grid gap-1 font-bold">
+                City
+                <input required autoComplete="address-level2" maxLength={80} value={address.city} onChange={(e) => changeAddress("city", e.target.value)} className={inputClass} />
+              </label>
+              <label className="grid gap-1 font-bold">
+                State
+                <input readOnly value="CT" autoComplete="address-level1" className={`${inputClass} bg-stone-50`} />
+              </label>
+              <label className="grid gap-1 font-bold">
+                ZIP code
+                <input required autoComplete="postal-code" inputMode="numeric" maxLength={10} pattern="[0-9]{5}(-[0-9]{4})?" value={address.zip} onChange={(e) => changeAddress("zip", e.target.value)} className={inputClass} />
+              </label>
+            </div>
+            <button disabled={loading} className="focus-ring min-h-12 rounded-md bg-china-red px-4 font-black text-white disabled:bg-stone-400" type="button" onClick={getQuote}>
+              {loading ? "Checking availability..." : validQuote ? "Refresh delivery estimate" : "Check delivery availability"}
+            </button>
+            {error && <p role="alert" className="rounded-md bg-red-50 p-3 text-sm font-bold text-china-red">{error}</p>}
+            {validQuote && (
+              <div role="status" className="grid gap-2 rounded-md border border-green-200 bg-green-50 p-3 text-green-900">
+                <p className="flex items-center gap-2 font-black"><CheckCircle2 className="h-5 w-5" aria-hidden="true" /> Delivery available</p>
+                <p className="text-sm">{displayDeliveryMiles(validQuote.distanceMeters)} driving miles · Estimated {validQuote.durationMinutes} min · {dollars(validQuote.customerFeeCents)} fee</p>
+                <p className="text-xs">Estimate expires at {formatExpiry(validQuote.expiresAt)}.</p>
+              </div>
+            )}
+          </section>
+
+          <section className={sectionClass}>
+            <h2 className="flex items-center gap-2 text-xl font-black"><Truck className="h-6 w-6 text-china-red" aria-hidden="true" /> Delivery instructions</h2>
+            <fieldset className="grid gap-2 sm:grid-cols-2">
+              <legend className="mb-2 text-sm font-bold text-stone-700">Drop-off preference</legend>
+              {([["meet", "Meet at the door"], ["door", "Leave at the door"]] as const).map(([value, label]) => (
+                <label key={value} className={`flex min-h-12 cursor-pointer items-center gap-2 rounded-md border p-3 text-sm font-bold ${dropoff === value ? "border-china-red bg-red-50 text-china-red" : "border-stone-300"}`}>
+                  <input type="radio" name="dropoff" checked={dropoff === value} onChange={() => { setDropoff(value); clearReview(); }} className="focus-ring h-4 w-4 shrink-0 accent-china-red" />
+                  {label}
+                </label>
+              ))}
+            </fieldset>
+            <label className="grid gap-1 font-bold">
+              Driver notes (optional)
+              <textarea maxLength={customerFieldLimits.notes} value={driverNotes} onChange={(e) => { setDriverNotes(e.target.value); clearReview(); }} className="focus-ring min-h-24 rounded-md border border-stone-300 p-3 font-normal" placeholder="Where to park, which entrance to use, or delivery instructions..." />
+            </label>
+            <label className="grid gap-1 font-bold">
+              Kitchen / order notes (optional)
+              <textarea maxLength={customerFieldLimits.notes} value={orderNotes} onChange={(e) => { setOrderNotes(e.target.value); clearReview(); }} className="focus-ring min-h-24 rounded-md border border-stone-300 p-3 font-normal" placeholder="Special instructions for the restaurant..." />
+            </label>
+          </section>
+
+          <section className={sectionClass}>
+            <h2 className="text-xl font-black">Optional tip</h2>
+            <p className="text-sm text-stone-600">No tip is selected by default.</p>
+            <fieldset className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+              <legend className="sr-only">Tip amount</legend>
+              {([["none", "No tip"], ["18", "18%"], ["20", "20%"], ["22", "22%"], ["custom", "Custom"]] as const).map(([value, label]) => (
+                <label key={value} className={`flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-md border p-2 text-sm font-black ${tipChoice === value ? "border-china-red bg-red-50 text-china-red" : "border-stone-300"}`}>
+                  <input type="radio" name="tip" checked={tipChoice === value} onChange={() => { setTipChoice(value); clearReview(); }} className="focus-ring h-4 w-4 shrink-0 accent-china-red" />
+                  {label}
+                </label>
+              ))}
+            </fieldset>
+            {tipChoice === "custom" && (
+              <label className="grid gap-1 font-bold">
+                Custom tip ($)
+                <input type="number" min="0" max="999999.99" step="0.01" required inputMode="decimal" value={customTip} onChange={(e) => { setCustomTip(e.target.value); clearReview(); }} className={inputClass} placeholder="0.00" />
+                {tipCents === null && <span className="text-xs text-china-red">Enter a valid nonnegative amount.</span>}
+              </label>
+            )}
+          </section>
+
+          <section className={sectionClass}>
+            <h2 className="flex items-center gap-2 text-xl font-black"><WalletCards className="h-6 w-6 text-china-red" aria-hidden="true" /> Payment</h2>
+            <p className="rounded-md bg-china-paper p-3 text-sm font-bold text-stone-700">Online prepayment required for delivery. Payment is not connected in this preview; no card details are collected.</p>
+          </section>
         </div>
-        <p className="rounded-md bg-amber-50 p-3 text-sm font-semibold text-amber-900">
-          Local sandbox test only. Use a sample address. No order, payment or real driver will be created.
-        </p>
-        <label className="grid gap-1 font-bold">
-          Street address
-          <input required autoComplete="address-line1" maxLength={150} value={address.street} onChange={(event) => changeAddress("street", event.target.value)}
-            className="focus-ring h-12 rounded-md border border-stone-300 px-3" placeholder="338 Main St" />
-        </label>
-        <label className="grid gap-1 font-bold">
-          Apartment / unit (optional)
-          <input autoComplete="address-line2" maxLength={50} value={address.unit} onChange={(event) => changeAddress("unit", event.target.value)}
-            className="focus-ring h-12 rounded-md border border-stone-300 px-3" />
-        </label>
-        <div className="grid gap-3 sm:grid-cols-3">
-          <label className="grid gap-1 font-bold">
-            City
-            <input required autoComplete="address-level2" maxLength={80} value={address.city} onChange={(event) => changeAddress("city", event.target.value)}
-              className="focus-ring h-12 min-w-0 rounded-md border border-stone-300 px-3" />
-          </label>
-          <label className="grid gap-1 font-bold">
-            State
-            <input readOnly value="CT" autoComplete="address-level1" className="h-12 rounded-md border border-stone-300 bg-stone-50 px-3" />
-          </label>
-          <label className="grid gap-1 font-bold">
-            ZIP code
-            <input required autoComplete="postal-code" inputMode="numeric" maxLength={10} pattern="[0-9]{5}(-[0-9]{4})?" value={address.zip} onChange={(event) => changeAddress("zip", event.target.value)}
-              className="focus-ring h-12 min-w-0 rounded-md border border-stone-300 px-3" />
-          </label>
-        </div>
-        <button disabled={loading} className="focus-ring min-h-12 rounded-md bg-china-red px-4 font-black text-white disabled:bg-stone-400" type="submit">
-          {loading ? "Checking availability..." : "Check delivery availability"}
-        </button>
-        {error && <p role="alert" className="rounded-md bg-red-50 p-3 text-sm font-bold text-china-red">{error}</p>}
-      </form>
-      <aside aria-live="polite" className="h-fit rounded-lg border border-stone-200 bg-white p-4 shadow-sm sm:p-5">
-        <h2 className="flex items-center gap-2 text-xl font-black">
-          <Truck className="h-6 w-6 text-china-red" aria-hidden="true" /> Delivery estimate
-        </h2>
-        <dl className="mt-4 grid gap-2 rounded-md border border-stone-200 bg-china-paper p-3 text-sm">
-          <div className="flex justify-between gap-3">
-            <dt>Up to {LOCAL_DELIVERY_MILES} miles</dt><dd className="font-black">{formatPrice(LOCAL_DELIVERY_FEE_CENTS / 100)}</dd>
-          </div>
-          <div className="flex justify-between gap-3">
-            <dt>Over {LOCAL_DELIVERY_MILES}, up to {MAX_DELIVERY_MILES} miles</dt><dd className="font-black">{formatPrice(EXTENDED_DELIVERY_FEE_CENTS / 100)}</dd>
-          </div>
-          <div className="border-t border-stone-200 pt-2 text-xs text-stone-600">Maximum {MAX_DELIVERY_MILES} miles by driving route.</div>
-        </dl>
-        {quote ? (
-          <>
-            <p className="mt-4 font-black text-green-700">Delivery available</p>
-            <dl className="mt-3 grid gap-3">
-              <div className="flex items-center justify-between gap-2 rounded-md border border-green-200 bg-green-50 p-3 text-green-900">
-                <dt className="font-bold">Your delivery fee</dt><dd className="text-xl font-black">{formatPrice(quote.customerFeeCents / 100)}</dd>
-              </div>
-              <div className="flex justify-between gap-2">
-                <dt>Driving distance</dt><dd className="font-black">About {displayDeliveryMiles(quote.distanceMeters)} mi</dd>
-              </div>
-              <div className="flex justify-between gap-2">
-                <dt>Estimated duration</dt><dd className="font-black">{quote.durationMinutes} min</dd>
-              </div>
-              <div className="flex justify-between gap-2 text-sm text-stone-600">
-                <dt>Quote expires</dt><dd>{formatExpiry(quote.expiresAt)}</dd>
-              </div>
+
+        <aside className="grid min-w-0 gap-4 lg:sticky lg:top-24">
+          <div className="rounded-lg border border-stone-200 bg-white p-4 shadow-warm sm:p-5">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-xl font-black">Order summary</h2>
+              <Link href="/cart" className="focus-ring text-sm font-bold text-china-red underline">Edit cart</Link>
+            </div>
+            <div className="mt-4 max-h-64 space-y-3 overflow-auto border-b border-stone-200 pb-4">
+              {items.map((item) => (
+                <div key={item.cartId} className="flex justify-between gap-3 text-sm">
+                  <span className="min-w-0 break-words">
+                    <span className="font-bold">{item.quantity} × {item.name}</span>
+                    {customizationText(item.customization) && <span className="block text-xs text-stone-600">{customizationText(item.customization)}</span>}
+                  </span>
+                  <span className="shrink-0 font-bold">{formatPrice(item.quantity * item.unitPrice)}</span>
+                </div>
+              ))}
+            </div>
+            <dl aria-live="polite" className="mt-4 grid gap-3 text-sm">
+              <div className="flex justify-between gap-3"><dt>Subtotal</dt><dd>{dollars(totals.subtotal)}</dd></div>
+              <div className="flex justify-between gap-3"><dt>Estimated tax</dt><dd>{dollars(totals.tax)}</dd></div>
+              <div className="flex justify-between gap-3"><dt>Estimated processing fee</dt><dd>{dollars(totals.processingFee)}</dd></div>
+              <div className="flex justify-between gap-3"><dt>Delivery fee</dt><dd className="font-bold">{totals.deliveryFee === null ? "Check address" : dollars(totals.deliveryFee)}</dd></div>
+              <div className="flex justify-between gap-3"><dt>Tip</dt><dd>{tipCents === null ? "Enter amount" : dollars(totals.tip)}</dd></div>
+              <div className="flex justify-between gap-3 border-t border-stone-200 pt-3 text-xl font-black"><dt>Estimated total</dt><dd>{totals.total === null || tipCents === null ? "—" : dollars(totals.total)}</dd></div>
             </dl>
-            <p className="mt-4 border-t border-stone-200 pt-3 text-sm text-stone-600">Test estimate only. Your delivery fee is set by China Delight&apos;s distance tiers.</p>
-          </>
-        ) : <p className="mt-3 text-sm text-stone-600">Enter an address to check its driving distance, fee and availability.</p>}
-        <p className="mt-4 text-sm font-bold text-stone-700">Delivery checkout is not enabled. Online payment must be connected before real delivery orders can be accepted.</p>
-      </aside>
-    </div>
+            <p className="mt-3 text-xs text-stone-600">Preview uses existing merchandise tax and processing rates. Discounts and promotions are not included; final delivery taxes and charges require payment setup.</p>
+            <button type="submit" disabled={!validQuote || tipCents === null || loading} className="focus-ring mt-5 min-h-12 w-full rounded-md bg-china-red px-4 py-3 font-black text-white disabled:cursor-not-allowed disabled:bg-stone-400">Review test order</button>
+            {reviewError && <p role="alert" className="mt-2 rounded-md bg-red-50 p-3 text-sm font-bold text-china-red">{reviewError}</p>}
+          </div>
+
+          <div className="rounded-lg border border-stone-200 bg-white p-4 sm:p-5">
+            <h2 className="font-black">Delivery rates</h2>
+            <dl className="mt-3 grid gap-2 text-sm">
+              <div className="flex justify-between gap-2"><dt>Up to {LOCAL_DELIVERY_MILES} miles</dt><dd className="font-bold">{dollars(LOCAL_DELIVERY_FEE_CENTS)}</dd></div>
+              <div className="flex justify-between gap-2"><dt>Over {LOCAL_DELIVERY_MILES}–{MAX_DELIVERY_MILES} miles</dt><dd className="font-bold">{dollars(EXTENDED_DELIVERY_FEE_CENTS)}</dd></div>
+            </dl>
+            <p className="mt-3 text-xs text-stone-600">Maximum {MAX_DELIVERY_MILES} driving miles from the restaurant.</p>
+          </div>
+          {reviewed && validQuote && tipCents !== null && (
+            <div ref={reviewRef} tabIndex={-1} role="status" className="focus-ring rounded-lg border border-green-200 bg-green-50 p-4 text-green-950 sm:p-5">
+              <h2 className="flex items-center gap-2 text-lg font-black"><CheckCircle2 className="h-5 w-5 shrink-0" aria-hidden="true" /> Test order reviewed</h2>
+              <dl className="mt-3 grid gap-3 break-words text-sm">
+                <div><dt className="font-bold">Contact</dt><dd>{contact.name}<br />{contact.phone}<br />{contact.email}</dd></div>
+                <div><dt className="font-bold">Delivery address</dt><dd>{address.street}{address.unit && `, ${address.unit}`}<br />{address.city}, {address.state} {address.zip}</dd></div>
+                <div><dt className="font-bold">Drop-off</dt><dd>{dropoff === "door" ? "Leave at the door" : "Meet at the door"}</dd></div>
+                {driverNotes.trim() && <div><dt className="font-bold">Driver notes</dt><dd>{driverNotes}</dd></div>}
+                {orderNotes.trim() && <div><dt className="font-bold">Kitchen notes</dt><dd>{orderNotes}</dd></div>}
+                <div className="flex justify-between gap-2 border-t border-green-200 pt-2 font-black"><dt>Estimated total</dt><dd>{dollars(totals.total!)}</dd></div>
+              </dl>
+              <p className="mt-3 text-sm font-bold">This is a preview only. No order has been placed, and no customer or driver was charged or dispatched.</p>
+            </div>
+          )}
+        </aside>
+      </form>
+    </>
   );
 }

@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { Minus, Plus, Trash2 } from "lucide-react";
+import { Minus, Plus, Store, Trash2, Truck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useCart } from "@/components/cart/cart-provider";
 import { SpecialOffersShowcase } from "@/components/orders/special-offers-showcase";
 import { customizationText } from "@/lib/order-display";
 import { closedOrderingMessage, isRestaurantOpen, nextOpeningLabel } from "@/lib/order-rules";
 import { calculateCart, formatPrice } from "@/lib/pricing";
+import { LOCAL_DELIVERY_FEE_CENTS, EXTENDED_DELIVERY_FEE_CENTS, MAX_DELIVERY_MILES } from "@/lib/delivery-pricing";
 
 type PublicSettings = {
   orderingAllowed: boolean;
@@ -20,6 +21,20 @@ export default function CartPage() {
   const totals = calculateCart(items);
   const [settings, setSettings] = useState<PublicSettings | null>(null);
   const orderingOpen = settings?.orderingAllowed ?? isRestaurantOpen();
+  const [deliveryEnabled, setDeliveryEnabled] = useState(false);
+  const [fulfillment, setFulfillment] = useState<"pickup" | "delivery">("pickup");
+  const isDelivery = deliveryEnabled && fulfillment === "delivery";
+  const checkoutHref = isDelivery ? "/delivery" : "/checkout";
+
+  useEffect(() => {
+    if (process.env.NODE_ENV !== "development") return;
+    const controller = new AbortController();
+    fetch("/api/delivery/quote", { cache: "no-store", signal: controller.signal })
+      .then((response) => response.ok ? response.json() : null)
+      .then((data) => { if (!controller.signal.aborted) setDeliveryEnabled(data?.enabled === true); })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     function loadSettings() {
@@ -50,6 +65,28 @@ export default function CartPage() {
         </div>
       ) : (
         <div className="mt-6 grid gap-5 sm:mt-8 lg:grid-cols-[1fr_340px] lg:gap-6">
+          {deliveryEnabled && (
+            <fieldset className="grid gap-3 rounded-lg border border-stone-200 bg-white p-4 shadow-sm sm:grid-cols-2 sm:p-5 lg:col-span-2">
+              <legend className="sr-only">Order type</legend>
+              <h2 className="text-xl font-black sm:col-span-2">How would you like your order?</h2>
+              <label className={`flex cursor-pointer items-center gap-3 rounded-md border p-3 ${!isDelivery ? "border-china-red bg-red-50" : "border-stone-300"}`}>
+                <input type="radio" name="fulfillment" checked={!isDelivery} onChange={() => setFulfillment("pickup")} className="focus-ring h-4 w-4 shrink-0 accent-china-red" />
+                <Store className="h-6 w-6 shrink-0 text-china-red" aria-hidden="true" />
+                <span className="min-w-0">
+                  <span className="block font-black">Pickup</span>
+                  <span className="block text-sm text-stone-600">Collect at the restaurant</span>
+                </span>
+              </label>
+              <label className={`flex cursor-pointer items-center gap-3 rounded-md border p-3 ${isDelivery ? "border-china-red bg-red-50" : "border-stone-300"}`}>
+                <input type="radio" name="fulfillment" checked={isDelivery} onChange={() => setFulfillment("delivery")} className="focus-ring h-4 w-4 shrink-0 accent-china-red" />
+                <Truck className="h-6 w-6 shrink-0 text-china-red" aria-hidden="true" />
+                <span className="min-w-0">
+                  <span className="block font-black">Delivery <span className="text-xs text-stone-600">(test)</span></span>
+                  <span className="block text-sm text-stone-600">{formatPrice(LOCAL_DELIVERY_FEE_CENTS / 100)}–{formatPrice(EXTENDED_DELIVERY_FEE_CENTS / 100)} within {MAX_DELIVERY_MILES} driving miles</span>
+                </span>
+              </label>
+            </fieldset>
+          )}
           <div className="grid gap-4">
             {items.map((item) => (
               <article key={item.cartId} className="rounded-lg border border-stone-200 bg-white p-3 shadow-sm sm:p-4">
@@ -87,7 +124,7 @@ export default function CartPage() {
           </div>
 
           <aside className="grid h-fit gap-4">
-            <SpecialOffersShowcase heading="Unlock a free item" />
+            {!isDelivery && <SpecialOffersShowcase heading="Unlock a free item" />}
             <div className="rounded-lg border border-stone-200 bg-white p-4 shadow-warm sm:p-5">
             <h2 className="text-xl font-black sm:text-2xl">Order total</h2>
             <div className="mt-4 grid gap-3 text-base sm:mt-5 sm:text-lg">
@@ -104,18 +141,19 @@ export default function CartPage() {
                 <span>{formatPrice(totals.processingFee)}</span>
               </div>
               <div className="flex justify-between gap-3 border-t border-stone-200 pt-3 text-xl font-black sm:text-2xl">
-                <span>Total</span>
+                <span>{isDelivery ? "Total before delivery" : "Total"}</span>
                 <span>{formatPrice(totals.total)}</span>
               </div>
             </div>
-            {!orderingOpen && (
+            {isDelivery && <p className="mt-3 text-sm text-stone-600">Delivery fee and optional tip are calculated on the next page.</p>}
+            {!orderingOpen && !isDelivery && (
               <p className="mt-5 rounded-md bg-amber-50 px-3 py-2 text-sm font-bold text-amber-900">
                 {settings?.orderingOverride?.mode === "paused" ? `Online ordering is paused until ${settings.nextBoundary?.label ?? "the next store-hours boundary"}.` : `${closedOrderingMessage} ${nextOpeningLabel()}`}
               </p>
             )}
-            {orderingOpen ? (
-              <Link href="/checkout" className="focus-ring mt-6 inline-flex min-h-12 w-full items-center justify-center rounded-md bg-china-red px-5 py-3 font-black text-white">
-                Checkout
+            {(orderingOpen || isDelivery) ? (
+              <Link href={checkoutHref} className="focus-ring mt-6 inline-flex min-h-12 w-full items-center justify-center rounded-md bg-china-red px-5 py-3 font-black text-white">
+                {isDelivery ? "Continue to delivery" : "Checkout"}
               </Link>
             ) : (
               <span className="mt-6 inline-flex min-h-12 w-full cursor-not-allowed items-center justify-center rounded-md bg-stone-400 px-5 py-3 font-black text-white">
@@ -125,9 +163,9 @@ export default function CartPage() {
             </div>
           </aside>
           <div className="fixed inset-x-0 bottom-0 z-40 border-t border-china-gold/50 bg-[#fff7e8]/95 px-3 pb-[calc(env(safe-area-inset-bottom)+0.6rem)] pt-2.5 shadow-[0_-12px_34px_rgba(44,24,16,0.24)] backdrop-blur lg:hidden">
-            {orderingOpen ? (
-              <Link href="/checkout" className="focus-ring mx-auto flex min-h-14 max-w-lg items-center justify-center rounded-lg bg-china-red px-4 py-2.5 text-center text-base font-black text-white shadow-warm">
-                Checkout - {formatPrice(totals.total)}
+            {(orderingOpen || isDelivery) ? (
+              <Link href={checkoutHref} className="focus-ring mx-auto flex min-h-14 max-w-lg items-center justify-center rounded-lg bg-china-red px-4 py-2.5 text-center text-base font-black text-white shadow-warm">
+                {isDelivery ? "Continue to delivery" : `Checkout - ${formatPrice(totals.total)}`}
               </Link>
             ) : (
               <div className="mx-auto flex min-h-14 max-w-lg items-center justify-center rounded-lg bg-stone-400 px-4 py-2.5 text-center text-sm font-black text-white">
